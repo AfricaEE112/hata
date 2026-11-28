@@ -1627,7 +1627,9 @@ function toDisksHTML() {
     ['хто працював з ним', d => (d.who || []).slice(0, 3).map(w => `${esc(w.who)} <span class="faint">${tdur(w.min * 60)}</span>`).join('<br>') || '—'],
     ['температура', d => d.temp && d.temp.avg != null ? `${nf(d.temp.avg)}° сер. · <span class="${d.temp.max >= 50 ? 'bad' : ''}">${nf(d.temp.max)}° макс</span>` : '—'],
     ['паркувань головок', d => { const x = c(d, 'load_cycles'); return x ? ch(d, 'load_cycles') + perDay(x.d) + (x.to >= lim(d) * 0.8 ? `<br><span class="faint">паспорт ${nf(lim(d) / 1000)} тис. (мінімум, не межа) — ${nf(x.to / lim(d) * 100)}%</span>` : '') : '—'; }],
-    ['увімкнень (розкруток)', d => ch(d, 'cycles')],
+    ['засинав сам', d => d.rot && !d.system && d.sleeps ? `${nf(d.selfSleeps || 0)} з ${nf(d.sleeps)}${d.selfSleeps ? ' <span class="faint">(таймер диска чи доку)</span>' : ''}` : '—'],
+    ['розкруток (SMART)', d => ch(d, 'spinups')],
+    ['увімкнень живлення', d => ch(d, 'cycles')],
     ['годин роботи', d => ch(d, 'hours')],
     ['помилки кабелю', d => ch(d, 'crc', true)],
     ['перепризначені', d => ch(d, 'realloc', true)],
@@ -1640,7 +1642,7 @@ function toDisksHTML() {
   ].filter(([, f]) => ds.some(d => f(d) !== '—'));
   return `<div class="to-tbl-wrap"><table class="to-tbl"><thead><tr><th>за ${trName()}</th>${ds.map(d => `<th>${esc(d.names.join(' · '))}</th>`).join('')}</tr></thead>
     <tbody>${rows.map(([l, f]) => `<tr><th scope="row">${l}</th>${ds.map(d => `<td>${f(d)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-    <p class="note">«+N» — приріст за період. «Хто будив» — процес, що першим звернувся до сплячого диска; «хто працював» — скільки хвилин процес читав чи писав на диск. Поки диск спить, SMART не читається, щоб його не будити.</p>`;
+    <p class="note">«+N» — приріст за період. «Хто будив» — служба чи програма, що першим звернулась до сплячого диска; «хто працював» — скільки хвилин вона читала чи писала на диск. «Засинав сам» — диск приспав власний таймер (диска чи доку), а не Хата. Поки диск спить, SMART не читається, щоб його не будити.</p>`;
 }
 
 function toSysHTML() {
@@ -1663,6 +1665,7 @@ function toSysHTML() {
     ['падіння служб', s.svcCrash ? `<span class="${s.svcCrash.n ? 'bad' : ''}">${nf(s.svcCrash.n)}</span>` : null], ['помилки в журналах', s.logErr != null ? nf(s.logErr) : null],
     ['режим продуктивності', s.boost && s.boost.n ? `${s.boost.n} ${razy(s.boost.n)}, разом ${tdur(s.boost.d)}` : null],
     ['субтитри ШІ', s.vbDone && (s.vbDone.n || (s.vbErr || {}).n) ? `${s.vbDone.n} готово${s.vbMin ? `, ≈${nf(s.vbMin.avg)} хв на серію` : ''}${(s.vbErr || {}).n ? ` · <span class="bad">${s.vbErr.n} з помилкою</span>` : ''}` : null],
+    ['оновлень Хати', s.updates && s.updates.n ? nf(s.updates.n) : null],
     ['копії', s.backupOk && (s.backupOk.n || (s.backupFail || {}).n) ? `${s.backupOk.n} вдалих${(s.backupFail || {}).n ? ` · <span class="bad">${s.backupFail.n} невдалих</span>` : ''}` : null],
   ].filter(r => r[1] != null && !String(r[1]).startsWith('null'));
   return `<dl class="kv to-kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
@@ -1670,7 +1673,7 @@ function toSysHTML() {
 
 const EVF = [['imp', 'важливі', null], ['disk', 'диски', ['disk_wake', 'disk_sleep', 'disk_gone', 'disk_back', 'smart', 'io_error', 'offline', 'guard']],
   ['usb', 'USB', ['usb_off', 'usb_on', 'usb_reset', 'usb_err', 'overcurrent']], ['power', 'живлення', ['ac_off', 'ac_on', 'boot', 'crash', 'cpu_hot', 'throttle_k', 'boost_on', 'boost_off']],
-  ['net', 'мережа', ['inet_down', 'inet_up', 'ip_change']], ['svc', 'служби', ['svc_crash', 'svc_restart', 'svc_down', 'oom', 'backup_ok', 'backup_fail', 'vb_done', 'vb_error']], ['all', 'усі', null]];
+  ['net', 'мережа', ['inet_down', 'inet_up', 'ip_change']], ['svc', 'служби', ['update', 'svc_crash', 'svc_restart', 'svc_down', 'oom', 'backup_ok', 'backup_fail', 'vb_done', 'vb_error']], ['all', 'усі', null]];
 function toEvHTML() {
   const f = EVF.find(x => x[0] === TO.evf) || EVF[0];
   let ev = (TO.ev && TO.ev.events) || [];

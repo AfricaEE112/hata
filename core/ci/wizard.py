@@ -155,6 +155,18 @@ with sync_playwright() as p:
     assert li['limits']['disk_temp'] == 47, li
     csv = pg.evaluate("async () => (await fetch('/api/health/export?range=24h&fmt=csv')).text()")
     assert 'показник' in csv and 'cpu.load' in csv, csv[:300]
+    # копії не налаштовані — ТО має про це сказати
+    try:
+        bk_target = (json.load(open('/var/lib/hata/hata.json')).get('backup') or {}).get('target')
+    except (OSError, ValueError):
+        bk_target = ''
+    if not bk_target:
+        assert any('Резервні копії вимкнені' in i['text'] for i in sm['items']), sm['items']
+    # облік читання/запису по службах (cgroup io) — для «хто розбудив диск»
+    sub = open('/sys/fs/cgroup/system.slice/cgroup.subtree_control').read().split()
+    print('system.slice controllers:', sub)
+    assert 'io' in sub, 'gazda не ввімкнула облік io по службах'
+    assert os.path.exists('/sys/fs/cgroup/system.slice/hata.service/io.stat'), 'немає io.stat у hata.service'
     # сторож дисків: правило udev (USB без автосну, тайм-аут 90 с), перемикач «не засинати під час субтитрів ШІ»
     rules = open('/etc/udev/rules.d/90-hata-usb-disks.rules').read()
     assert 'power/control' in rules and 'device/timeout' in rules, rules

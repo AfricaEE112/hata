@@ -417,16 +417,29 @@ def do_update(_):
         target = git('rev-parse', '@{u}', timeout=10).stdout.strip()
         if not target or target == before:
             return {'changed': False, 'version': git_version()}
+        n = git('rev-list', '--count', before + '..' + target, timeout=10).stdout.strip()
         if git('reset', '--hard', target).returncode:
             raise Fail('Не вдалося перейти на нову версію')
+        health_note(before[:7], target[:7], int(n) if n.isdigit() else None)    # перезапуски служб далі — частина оновлення
         run(['systemctl', 'restart', 'hata'], 60)
         if not panel_alive():
             git('reset', '--hard', before)
             run(['systemctl', 'restart', 'hata'], 60)
+            health_note(before[:7], target[:7], None, failed=True)
             raise Fail('Нова версія не запустилась — повернув попередню')
         run(['systemctl', 'try-restart', 'vidbox', 'hata-screen'], 60)
         threading.Timer(3, quit_gazda).start()   # systemd підніме gazda вже з новим кодом
         return {'changed': True, 'from': before[:7], 'version': git_version()}
+
+
+def health_note(old, new, n, failed=False):
+    if HEALTH is None:
+        return
+    try:
+        import health
+        health.note_update(old, new, n, failed)
+    except Exception as e:
+        print('gazda: ТО не записало оновлення:', repr(e), flush=True)
 
 
 def quit_gazda():
@@ -654,7 +667,7 @@ def phys_disks():
     return out
 
 
-ATTR = {5: 'realloc', 9: 'hours', 12: 'cycles', 193: 'load_cycles', 187: 'uncorrect_rep', 188: 'timeout', 194: 'temp', 190: 'temp_air',
+ATTR = {4: 'spinups', 5: 'realloc', 9: 'hours', 12: 'cycles', 193: 'load_cycles', 187: 'uncorrect_rep', 188: 'timeout', 194: 'temp', 190: 'temp_air',
         196: 'realloc_ev', 197: 'pending', 198: 'uncorrect', 199: 'crc', 177: 'wear_level', 231: 'life_left', 233: 'media_wear'}
 
 
@@ -754,6 +767,15 @@ def touch_disk(dev, size):
         buf.close()
 
 
+def smart_woke(dev):
+    """Диск отримав запит — він уже не спить (SMART прочитаємо за розкладом)."""
+    c = SMART.get(dev)
+    if c and c.get('state') == 'standby':
+        c['state'] = 'active'
+        c.pop('by', None)
+        c.pop('by_min', None)
+
+
 def disk_care(now):
     """Раз на 20 с з keeper: SMART раз на 5 хв (не будячи), приспати бездіяльні HDD."""
     sleep = load_state().get('sleep') or {}
@@ -768,15 +790,16 @@ def disk_care(now):
         st = DISK_IO.setdefault(kname, [io, now, False])
         if io != st[0]:
             DISK_IO[kname] = st = [io, now, False]
-            if (SMART.get(dev) or {}).get('state') == 'standby':
-                SMART[dev]['state'] = 'active'
+            smart_woke(dev)
         cache = SMART.get(dev) or {}
         if not d['loop'] and now - cache.get('at', 0) > SMART_EVERY:
             got = smart_read(dev)
+            # хто приспав: Хата (запам'ятали, коли приспала) чи сам диск або док — для ТО
+            by = cache.get('by') if cache.get('state') == 'standby' and cache.get('by') else 'disk'
             if got.get('state') == 'standby' and cache.get('state') not in (None, 'none'):
-                cache = dict(cache, state='standby', at=now)        # спить — лишаємо останні значення
+                cache = dict(cache, state='standby', at=now, by=by)        # спить — лишаємо останні значення
             else:
-                cache = dict(got, at=now)
+                cache = dict(got, at=now, **({'by': by} if got.get('state') == 'standby' else {}))
                 lc_note(dev, cache)
             SMART[dev] = cache
         mins = sleep_mode(sleep, d)
@@ -796,8 +819,7 @@ def disk_care(now):
                 touch_disk(dev, d['size'])
                 TOUCHED[kname] = TOUCHED.get(kname, 0) + 8
                 st[0] = disk_io(kname)            # своє читання за роботу не рахуємо
-                if (SMART.get(dev) or {}).get('state') == 'standby':
-                    SMART[dev]['state'] = 'active'
+                smart_woke(dev)
             except OSError as e:
                 if KEEPER_SAID.get(dev) != str(e):
                     print('gazda: не вдалося торкнутись диска %s: %s' % (dev, e), flush=True)
@@ -808,7 +830,7 @@ def disk_care(now):
                 r = run(['smartctl', '-d', 'sat', '-s', 'standby,now', dev], 30)
             st[2] = True
             if not r.returncode & 3:
-                SMART.setdefault(dev, {})['state'] = 'standby'
+                SMART.setdefault(dev, {}).update(state='standby', by='hata', by_min=mins)
                 print('gazda: диск %s заснув після %d хв без роботи' % ('/'.join(d['names']), mins), flush=True)
 
 

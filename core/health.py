@@ -36,7 +36,7 @@ LOCK = threading.RLock()
 
 # Лічильники (ростуть самі): у графіках показуємо приріст за проміжок, у таблиці — початок, кінець і різницю.
 COUNTER_RE = re.compile(r'\.(load_cycles|cycles|hours|crc|realloc|pending|uncorrect|media_errors|throttle|spinups)$|^bat\.cycles$')
-SLOW_RE = re.compile(r'\.(load_cycles|cycles|hours|crc|realloc|pending|uncorrect|media_errors|life|used|spare)$|^(bat\.(health|cycles|design)|svc\..*)$')
+SLOW_RE = re.compile(r'\.(load_cycles|spinups|cycles|hours|crc|realloc|pending|uncorrect|media_errors|life|used|spare)$|^(bat\.(health|cycles|design)|svc\..*)$')
 
 DEFAULT_LIMITS = {'disk_temp': 50, 'cpu_temp': 90, 'cpu_hot_min': 15, 'parks_day': 300, 'wakes_day': 24,
                   'bat_drop': 3, 'backup_days': 2}
@@ -72,6 +72,14 @@ def fint(path):
         return int(v)
     except ValueError:
         return None
+
+
+def size_text(b):
+    for unit, k in (('ГБ', 1 << 30), ('МБ', 1 << 20), ('КБ', 1 << 10)):
+        if b >= k:
+            v = b / k
+            return ('%.1f' % v if v < 10 else '%d' % round(v)).replace('.', ',') + ' ' + unit
+    return '%d Б' % b
 
 
 def local_day(ts):
@@ -462,6 +470,52 @@ def proc_io():
     return out
 
 
+CG = '/sys/fs/cgroup'
+CG_NAMES = {'smbd': 'smbd (мережеві теки)', 'user.slice': 'термінал / SSH', 'init.scope': 'systemd'}
+
+
+def io_accounting():
+    """Увімкнути облік читання/запису по службах (cgroup io). Досить однієї служби — systemd вмикає контролер
+    для всього system.slice, і лічильники з'являються в усіх служб. --runtime: до перезавантаження, ставимо щоразу."""
+    if 'io' in fread(CG + '/system.slice/cgroup.subtree_control').split():
+        return True
+    for u in ('vidbox', 'hata', 'smbd'):
+        try:
+            subprocess.run(['systemctl', 'set-property', '--runtime', u + '.service', 'IOAccounting=yes'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return 'io' in fread(CG + '/system.slice/cgroup.subtree_control').split()
+
+
+def cgroup_io():
+    """{служба: {"8:16": байтів прочитано+записано}} — накопичувально з запуску служби. На відміну від /proc/PID/io,
+    рахує й процеси, що вже завершились (ffprobe, ffmpeg, rsync), тож «хто розбудив» не губиться."""
+    out = {}
+    paths = [('user.slice', CG + '/user.slice'), ('init.scope', CG + '/init.scope')]
+    try:
+        paths += [(e[:-8], CG + '/system.slice/' + e) for e in os.listdir(CG + '/system.slice') if e.endswith('.service')]
+    except OSError:
+        return out
+    for name, p in paths:
+        txt = fread(p + '/io.stat')
+        if not txt:
+            continue
+        per = {}
+        for line in txt.splitlines():
+            parts = line.split()
+            if not parts:
+                continue
+            kv = dict(x.split('=', 1) for x in parts[1:] if '=' in x)
+            try:
+                per[parts[0]] = int(kv.get('rbytes', 0)) + int(kv.get('wbytes', 0))
+            except ValueError:
+                pass
+        if per:
+            out[CG_NAMES.get(name, name)] = per
+    return out
+
+
 def proc_label(pid):
     """Зрозуміла назва: служба systemd (і програма, якщо це не вона сама), термінал або потік ядра."""
     cg = fread('/proc/%d/cgroup' % pid)
@@ -739,15 +793,18 @@ class Collector:
             pre = 'disk.%s.' % did
             asleep = sm.get('state') == 'standby'
             known = sm.get('state') in ('active', 'standby')      # SMART недоступний — про сон нічого не знаємо
+            if not sm and did in (self.state.get('awake') or {}):  # gazda щойно запустилась і ще не прочитала SMART — стан як був
+                asleep, known = not self.state['awake'][did], True
             meta_d = self.disk_meta[did]
-            meta_d['smart'] = sm.get('state') or 'ще не прочитано'
+            if sm.get('state') or not meta_d.get('smart'):        # одразу після запуску gazda SMART ще порожній — лишаємо минуле
+                meta_d['smart'] = sm.get('state') or 'ще не прочитано'
             if sm.get('state') == 'none':
                 meta_d['why'] = sm.get('why') or ''
             if d['rot'] and not d['system'] and known:
                 self.add(now, pre + 'awake', 0 if asleep else 1)
             if not asleep and sm.get('at') and now - sm['at'] < 900:
                 self.add(now, pre + 'temp', sm.get('temp'))
-            for k in ('hours', 'cycles', 'load_cycles', 'crc', 'realloc', 'pending', 'uncorrect', 'media_errors', 'life', 'spare'):
+            for k in ('hours', 'cycles', 'spinups', 'load_cycles', 'crc', 'realloc', 'pending', 'uncorrect', 'media_errors', 'life', 'spare'):
                 if sm.get(k) is not None:
                     changed = self.smart_changed(did, k, sm[k], names, now)
                     self.add(now, pre + k, sm[k], slow or changed)
@@ -769,13 +826,17 @@ class Collector:
                     self.add(now, pre + 'busy', round(min(100, max(0, d3) / (dt * 1000) * 100), 1))
                     other = max(0, d1 - own) + max(0, d2)
                     if other > 0 and d['rot'] and not d['system']:
-                        foreign[d['kname']] = (did, other * 512, d2 > 0, names, d['dev'])
+                        foreign[d['kname']] = (did, other * 512, d2 > 0, names, d['dev'], own * 512)
             # сон і пробудження
             if d['rot'] and not d['system'] and known:
                 was = self.state.setdefault('awake', {}).get(did)
                 if was is not None and was != (not asleep):
                     if asleep:
-                        self.s.event(now, 'disk_sleep', did, 'dim', 'Диск %s заснув' % ' · '.join(names))
+                        by = 'hata' if sm.get('by') == 'hata' else 'disk'
+                        how = ('приспала Хата після %s без роботи' % dur_text(int(sm['by_min']) * 60)) if by == 'hata' and sm.get('by_min') \
+                            else 'приспала Хата' if by == 'hata' else 'сам (власний таймер диска чи доку)'
+                        self.s.event(now, 'disk_sleep', did, 'dim', 'Диск %s заснув — %s' % (' · '.join(names), how), data={'by': by})
+                        self.state.setdefault('slept', {})[did] = now
                     else:
                         self.state.setdefault('wake_pending', {})[did] = now
                 self.state['awake'][did] = not asleep
@@ -814,20 +875,35 @@ class Collector:
         cur = proc_io()
         prev = self.prev.get('procio', ({}, 0))[0]
         self.prev['procio'] = (cur, now)
+        cg = cgroup_io()
+        cgp = self.prev.get('cgio', (None, 0))[0]
+        self.prev['cgio'] = (cg, now)
         pend = self.state.setdefault('wake_pending', {})
-        self.attribute_disks(now, foreign, cur, prev, pend)
+        self.attribute_disks(now, foreign, cur, prev, pend, cg, cgp)
         for did, t in list(pend.items()):          # прокинувся, а хто — не впіймали (читання було коротким)
             if now - t > 180:
-                names = (self.disk_meta.get(did) or {}).get('names') or [did]
-                self.s.event(t, 'disk_wake', did, 'dim', 'Диск %s прокинувся' % ' · '.join(names), data={'who': 'невідомо'})
+                self.wake_event(did, t, 'невідомо', None)
                 pend.pop(did)
 
-    def attribute_disks(self, now, foreign, cur, prev, pend):
+    def wake_event(self, did, t, who, nbytes):
+        names = (self.disk_meta.get(did) or {}).get('names') or [did]
+        slept = (self.state.get('slept') or {}).pop(did, None)
+        slept = t - slept if slept and t > slept else None
+        bits = [who] if who != 'невідомо' else []
+        if nbytes:
+            bits.append('%s %s' % ('прочитано' if who != 'система (скидання кешу на диск)' else 'записано', size_text(nbytes)))
+        if slept:
+            bits.append('спав %s' % dur_text(slept))
+        self.s.event(t, 'disk_wake', did, 'dim', 'Диск %s прокинувся%s' % (' · '.join(names), ' — ' + ', '.join(bits) if bits else ''),
+                     slept, {'who': who, 'bytes': nbytes, 'slept': slept})
+
+    def attribute_disks(self, now, foreign, cur, prev, pend, cg=None, cgp=None):
         if not foreign:
             return
         me = os.getpid()
+        own_unit = (re.search(r'system\.slice/([\w@.-]+)\.service', fread('/proc/%d/cgroup' % me)) or [None, None])[1]
         moved = {pid: b - prev.get(pid, 0) for pid, b in cur.items() if pid != me and b - prev.get(pid, 0) > 0}
-        for kname, (did, nbytes, wrote, names, dev) in foreign.items():
+        for kname, (did, nbytes, wrote, names, dev, own) in foreign.items():
             paths = [os.path.join(self.g.DISKS, n) for n in names if n != 'система']
             devs = ['/dev/' + kname]
             majmin = fread('/sys/block/%s/dev' % kname)
@@ -838,13 +914,28 @@ class Collector:
                 if pid in hits or kname in comm or (majmin and 'flush-' + majmin in comm):
                     lab = proc_label(pid)
                     whos[lab] = whos.get(lab, 0) + moved[pid]
+            # точніше — облік по службах (cgroup): там є й процеси, що встигли завершитись до заміру
+            if cg and cgp is not None and majmin:
+                byunit = {}
+                for unit, per in cg.items():
+                    d = per.get(majmin, 0) - (cgp.get(unit) or {}).get(majmin, 0)
+                    if unit == own_unit:
+                        d -= own              # наше власне читання, що не дає доку приспати диск
+                    if d > 0:
+                        byunit[unit] = d
+                if byunit:
+                    named = {}
+                    for unit, b in byunit.items():       # «vidbox (ffmpeg)», якщо процес ще живий і ми його бачили
+                        lab = max((l for l in whos if l == unit or l.startswith(unit + ' (')), key=lambda l: whos[l], default=unit)
+                        named[lab] = named.get(lab, 0) + b
+                    whos = named
             if not whos:
                 whos = {'система (скидання кешу на диск)' if wrote else 'невідомо': nbytes}
             for who, b in sorted(whos.items(), key=lambda x: -x[1])[:4]:
                 self.s.touched(now, did, who[:60], b)
             if did in pend:
                 top = max(whos.items(), key=lambda x: x[1])[0]
-                self.s.event(pend.pop(did), 'disk_wake', did, 'dim', 'Диск %s прокинувся — %s' % (' · '.join(names), top), data={'who': top})
+                self.wake_event(did, pend.pop(did), top, nbytes)
 
     def kernel(self, now, slow):
         self.usbn.update({k: v for k, v in usb_names().items() if v})
@@ -895,6 +986,8 @@ class Collector:
         except (OSError, subprocess.SubprocessError):
             return
         svc = self.state.setdefault('svc', {})
+        upd = now - (self.state.get('upd') or 0) < 600        # щойно оновились — перезапуски вже описані подією «Хату оновлено»
+        restarted = []
         for block in out.split('\n\n'):
             kv = dict(l.split('=', 1) for l in block.splitlines() if '=' in l)
             n = kv.get('Id', '').replace('.service', '')
@@ -910,11 +1003,15 @@ class Collector:
                 if nr > old.get('nr', nr):
                     self.s.event(now, 'svc_crash', n, 'red', 'Служба %s упала й перезапустилась сама' % n)
                 elif up and start != old.get('start') and old.get('up'):
-                    self.s.event(now, 'svc_restart', n, 'dim', 'Службу %s перезапущено' % n)
+                    restarted.append(n)
                 if old.get('up') and not up and kv.get('ActiveState') in ('failed', 'inactive'):
                     self.s.event(now, 'svc_down', n, 'red' if kv.get('ActiveState') == 'failed' else 'yel',
                                  'Служба %s %s' % (n, 'не працює (помилка)' if kv.get('ActiveState') == 'failed' else 'зупинена'))
             svc[n] = {'start': start, 'nr': nr, 'up': up}
+        if restarted and not upd:          # кілька служб разом — одна подія, а не по рядку на кожну
+            self.s.event(now, 'svc_restart', restarted[0] if len(restarted) == 1 else 'hata', 'dim',
+                         ('Службу %s перезапущено' if len(restarted) == 1 else 'Перезапущено служби: %s') % ', '.join(restarted),
+                         data={'units': restarted})
         # помилки в журналах служб Хати — лічильник за хвилину
         cmd = ['journalctl', '-p', 'err', '-o', 'json', '--no-pager'] + [x for u in ('hata', 'vidbox', 'gazda', 'hata-screen') for x in ('-u', u)]
         cmd += ['--after-cursor', self.ecursor] if self.ecursor else ['-n', '1']
@@ -1005,6 +1102,7 @@ def start(g, path=DB_PATH):
     STORE = Store(path)
     COLLECTOR = Collector(STORE, g)
     COLLECTOR.boot_check(time.time())
+    threading.Thread(target=io_accounting, daemon=True).start()
     COLLECTOR.save()          # одразу запам'ятати запуск — щоб наступний старт не вважався першим
 
     def loop():
@@ -1023,6 +1121,21 @@ def stop():
     if COLLECTOR:
         COLLECTOR.state['stopped'] = int(time.time())
         COLLECTOR.state['last_tick'] = int(time.time())
+        COLLECTOR.save()
+
+
+def note_update(old, new, n=None, failed=False):
+    """gazda оновлює Хату: одна подія замість трьох «службу перезапущено»."""
+    if not COLLECTOR:
+        return
+    now = int(time.time())
+    with LOCK:
+        COLLECTOR.state['upd'] = now
+        if failed:
+            STORE.event(now, 'update', 'hata', 'yel', 'Оновлення %s не запустилось — повернуто попередню версію %s' % (new, old))
+        else:
+            STORE.event(now, 'update', 'hata', 'acc', 'Хату оновлено: %s → %s%s' % (old, new, ' (%d %s)' % (n, 'зміна' if n == 1 else 'зміни' if 1 < n < 5 else 'змін') if n else ''),
+                        data={'from': old, 'to': new, 'n': n})
         COLLECTOR.save()
 
 
@@ -1105,7 +1218,7 @@ def disk_table(store, span, now=None):
         row = {'id': did, 'names': m.get('names') or [did], 'model': m.get('model'), 'rot': m.get('rot'), 'usb': m.get('usb'),
                'smart': m.get('smart'), 'why': m.get('why'),
                'system': m.get('system'), 'bridge': m.get('bridge'), 'form': m.get('form'), 'size': m.get('size'), 'seen': m.get('seen'), 'c': {}}
-        for k in ('hours', 'cycles', 'load_cycles', 'crc', 'realloc', 'pending', 'uncorrect', 'media_errors', 'life'):
+        for k in ('hours', 'cycles', 'spinups', 'load_cycles', 'crc', 'realloc', 'pending', 'uncorrect', 'media_errors', 'life'):
             s0 = store.value_at(pre + k, a)
             if s0 is None:
                 s0 = store.value_at(pre + k, a, after=True)
@@ -1122,6 +1235,7 @@ def disk_table(store, span, now=None):
         row['temp'] = {'avg': round(tq[0]['a'], 1) if tq and tq[0]['a'] is not None else None, 'max': tq[0]['m'] if tq else None}
         row['wakes'] = store.q("SELECT COUNT(*) AS n FROM events WHERE kind='disk_wake' AND subj=? AND ts>=?", (did, a))[0]['n']
         row['sleeps'] = store.q("SELECT COUNT(*) AS n FROM events WHERE kind='disk_sleep' AND subj=? AND ts>=?", (did, a))[0]['n']
+        row['selfSleeps'] = store.q("SELECT COUNT(*) AS n FROM events WHERE kind='disk_sleep' AND subj=? AND ts>=? AND json_extract(data, '$.by')='disk'", (did, a))[0]['n']
         row['who'] = [{'who': r['who'], 'min': r['n'], 'bytes': r['b']} for r in store.q(
             'SELECT who, COUNT(*) AS n, SUM(bytes) AS b FROM touch WHERE disk=? AND ts>=? GROUP BY who ORDER BY n DESC LIMIT 8', (did, a))]
         row['wokeBy'] = [{'who': r['w'], 'n': r['n']} for r in store.q(
@@ -1180,7 +1294,7 @@ def system_table(store, span, now=None):
            'throttle': diff('cpu.throttle'), 'bat.health': diff('bat.health'), 'bat.cycles': diff('bat.cycles'), 'fans': fans,
            'outages': dict(cnt('ac_on')), 'inet': dict(cnt('inet_up')), 'boots': dict(cnt('boot')), 'crashes': dict(cnt('crash')),
            'usb': dict(cnt('usb_off', 'usb_err', 'usb_reset')), 'ioerr': dict(cnt('io_error', 'offline')), 'svcCrash': dict(cnt('svc_crash', 'svc_down')),
-           'boost': dict(cnt('boost_off')), 'backupOk': dict(cnt('backup_ok')), 'backupFail': dict(cnt('backup_fail')),
+           'boost': dict(cnt('boost_off')), 'updates': dict(cnt('update')), 'backupOk': dict(cnt('backup_ok')), 'backupFail': dict(cnt('backup_fail')),
            'vbDone': dict(cnt('vb_done')), 'vbErr': dict(cnt('vb_error')), 'vbMin': agg('vb.min'), 'logErr': None,
            'online': None}
     le = store.rows('log.err', a, now + 1)
@@ -1234,7 +1348,9 @@ def summary(store, lim, now=None):
             wd = day.get(r['id'], {}).get('wakes', 0)
             if wd >= lim['wakes_day']:
                 top = (day[r['id']].get('wokeBy') or [{}])[0].get('who') or 'невідомо'
-                add('yel', '%s: прокидався %d разів за добу — найчастіше будить «%s». Часті розкрутки зношують диск.' % (n, wd, top), 'disk', r['id'])
+                own = day[r['id']].get('selfSleeps', 0) * 2 >= max(1, day[r['id']].get('sleeps', 0))
+                add('yel', '%s: прокидався %d разів за добу — найчастіше будить «%s». Часті розкрутки зношують диск.%s' % (
+                    n, wd, top, ' Засинає він здебільшого сам (власний таймер диска чи доку) — спробуй у «Дисках» сон за таймером Хати.' if own else ''), 'disk', r['id'])
         tmax = (day.get(r['id'], {}).get('temp') or {}).get('max')
         if tmax and tmax >= lim['disk_temp']:
             add('red' if tmax >= lim['disk_temp'] + 5 else 'yel', '%s: нагрівався до %d °C за добу (межа %d °C).' % (n, tmax, lim['disk_temp']), 'disk', r['id'])
@@ -1292,7 +1408,9 @@ def summary(store, lim, now=None):
             bk = json.load(f).get('backup') or {}
     except (OSError, ValueError):
         bk = store.meta('demo_backup') or {}
-    if bk.get('target'):
+    if not bk.get('target'):
+        add('yel', 'Резервні копії вимкнені (у «Копіях» вибрано «не копіювати») — якщо диск вийде з ладу, файли з нього не повернути.', 'backup')
+    else:
         last = bk.get('last') or {}
         if last.get('error'):
             add('red', 'Остання копія не вдалася: %s' % str(last['error'])[:160], 'backup')
@@ -1395,8 +1513,8 @@ def demo_fill(path, days=35):
              'S6X1': {'names': ['система'], 'model': 'SAMSUNG MZVLQ512HALU', 'rot': False, 'usb': False, 'size': 512e9, 'system': True, 'kname': 'nvme0n1',
                       'serial': 'S6X1', 'seen': now, 'bridge': None}}
     s.set_meta('disks', disks)
-    cnt = {'WDWX1': {'hours': 14500, 'cycles': 6240, 'load_cycles': 598900, 'crc': 2, 'realloc': 0, 'pending': 0, 'uncorrect': 0},
-           'TOS1': {'hours': 6600, 'cycles': 3560, 'load_cycles': 227500, 'crc': 0, 'realloc': 0, 'pending': 0, 'uncorrect': 0},
+    cnt = {'WDWX1': {'hours': 14500, 'cycles': 6240, 'spinups': 6300, 'load_cycles': 598900, 'crc': 2, 'realloc': 0, 'pending': 0, 'uncorrect': 0},
+           'TOS1': {'hours': 6600, 'cycles': 3560, 'spinups': 3600, 'load_cycles': 227500, 'crc': 0, 'realloc': 0, 'pending': 0, 'uncorrect': 0},
            'S6X1': {'hours': 9400, 'cycles': 2050, 'life': 93, 'media_errors': 0}}
     awake = {'WDWX1': True, 'TOS1': False}
     bat_h, bat_c, thr = 88.0, 140, 1200
@@ -1413,6 +1531,7 @@ def demo_fill(path, days=35):
     ev(now - 3 * 86400 + 7230, 'usb_err', '2-1', 'red', 'USB-пристрій 2-1 (MAIWO K3016) не відповідає (помилка зв\'язку)')
     ev(now - 20 * 86400, 'crash', 'server', 'red', 'Сервер вимкнувся раптово (без завершення роботи) — не працював 41 хв.', 2460)
     ev(now - 6 * 86400, 'svc_restart', 'vidbox', 'dim', 'Службу vidbox перезапущено')
+    ev(now - 2 * 86400, 'update', 'hata', 'acc', 'Хату оновлено: 8cc596d → 1a2b3c4 (3 зміни)')
     ev(now - 86400 * 1 - 5000, 'smart', 'WDWX1', 'yel', 'Диск disk: помилок передачі (кабель/USB) 2 → 3', data={'k': 'crc', 'from': 2, 'to': 3})
     ev(now - 5 * 3600, 'boost_on', 'boost', 'dim', 'Режим продуктивності (субтитри ШІ): кулери на 100 %')
     ev(now - 3 * 3600, 'boost_off', 'boost', 'dim', 'Режим продуктивності вимкнено — тривав 2 год 0 хв, процесор до 78 °C', 7200, {'max': 78})
@@ -1463,13 +1582,15 @@ def demo_fill(path, days=35):
                     want = evening and rnd.random() < 0.6 or (t - t0) % 86400 < 600
                     if want != awake[did]:
                         if want:
-                            c['cycles'] += 0
+                            c['spinups'] += 1
                             c['load_cycles'] += 1
-                            who = rnd.choice(['vidbox', 'vidbox', 'vidbox (ffmpeg)', 'smbd'])
-                            if rnd.random() < 0.5 or t % 3600 < 60:
-                                evs.append((t, 'disk_wake', did, 'dim', 'Диск 1 прокинувся — %s' % who, None, json.dumps({'who': who})))
+                            who = rnd.choice(['vidbox', 'vidbox', 'vidbox (ffmpeg)', 'smbd (мережеві теки)'])
+                            nb = rnd.randint(1, 60) << 20
+                            evs.append((t, 'disk_wake', did, 'dim', 'Диск 1 прокинувся — %s, прочитано %s' % (who, size_text(nb)), None, json.dumps({'who': who, 'bytes': nb})))
                         else:
-                            evs.append((t, 'disk_sleep', did, 'dim', 'Диск 1 заснув', None, None))
+                            by = 'disk' if rnd.random() < 0.3 else 'hata'
+                            evs.append((t, 'disk_sleep', did, 'dim', 'Диск 1 заснув — %s' % ('сам (власний таймер диска чи доку)' if by == 'disk' else 'приспала Хата після 30 хв без роботи'),
+                                        None, json.dumps({'by': by})))
                         awake[did] = want
                 add(pre + 'awake', 1 if awake[did] else 0)
                 if awake[did]:
