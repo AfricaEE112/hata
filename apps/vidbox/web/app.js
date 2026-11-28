@@ -1057,6 +1057,7 @@ const animeCard = t => {
   const pct = t.cont && t.cont.dur ? Math.min(100, t.cont.pos / t.cont.dur * 100) : 0;
   return `<a class="acard" href="#/anime/${t.sid}"><div class="poster"><img loading="lazy" decoding="async" src="${t.cover}" alt="" onerror="this.remove()"><span class="ph">${esc((t.title.trim()[0] || '?').toUpperCase())}</span>
     ${t.cont ? `<span class="aep">Серія ${t.cont.ep}</span>` : t.watched && t.watched === t.n ? '<span class="aep done">Переглянуто</span>' : ''}
+    ${t.n && t.ai >= t.n ? `<span class="aai" title="Українські субтитри ШІ є для всіх серій">CC&nbsp;UA</span>` : ''}
     ${pct ? `<span class="pbar"><i style="width:${pct}%"></i></span>` : ''}</div>
     <b>${esc(t.title)}</b><small>${t.meta && t.meta.year ? t.meta.year + ' · ' : ''}${t.n} ${plural(t.n, 'серія', 'серії', 'серій')}${t.watched && t.watched < t.n ? ` · переглянуто ${t.watched}` : ''}</small></a>`;
 };

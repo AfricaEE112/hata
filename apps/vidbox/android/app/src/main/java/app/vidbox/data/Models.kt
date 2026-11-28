@@ -89,7 +89,8 @@ data class Queue(val pl: String, val name: String, val ids: List<String>, val sh
 /** Аніме: тайтл (підпапка) і серії. Серії — звичайні Video, плеєр грає їх так само. */
 data class AnimeCont(val id: String, val ep: Int, val pos: Double, val dur: Double)
 data class AnimeTitle(val sid: String, val title: String, val n: Int, val watched: Int, val cover: String,
-                      val lastAt: Double, val cont: AnimeCont?, val eps: List<AnimeEp> = emptyList(), val meta: AnimeMeta? = null)
+                      val lastAt: Double, val cont: AnimeCont?, val eps: List<AnimeEp> = emptyList(), val meta: AnimeMeta? = null,
+                      val ai: Int = 0)   // серій з українськими субтитрами ШІ
 
 /** Метадані з AniList: назви, рік, формат, серії в сезоні, рейтинг 0–100, жанри, опис. */
 data class AnimeMeta(val alt: List<String>, val year: Int, val format: String, val episodes: Int, val score: Int,
@@ -115,7 +116,7 @@ fun parseAnimeTitle(o: JSONObject): AnimeTitle {
     val eps = o.optJSONArray("eps")
     return AnimeTitle(
         sid = o.optString("sid"), title = o.optString("title"), n = o.optInt("n"), watched = o.optInt("watched"),
-        cover = o.optString("cover"), lastAt = o.optDouble("lastAt", 0.0),
+        cover = o.optString("cover"), lastAt = o.optDouble("lastAt", 0.0), ai = o.optInt("ai"),
         cont = c?.let { AnimeCont(it.optString("id"), it.optInt("ep"), it.optDouble("pos", 0.0), it.optDouble("dur", 0.0)) },
         meta = parseAnimeMeta(o.optJSONObject("meta"), o.optString("title")),
         eps = if (eps == null) emptyList() else (0 until eps.length()).map {

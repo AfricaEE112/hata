@@ -105,6 +105,12 @@ private fun AnimeCard(vm: AppVM, t: AnimeTitle) {
                 Text("Переглянуто", style = mono(10.5.sp, FontWeight.Bold), color = p.mute,
                     modifier = Modifier.padding(6.dp).clip(RoundedCornerShape(6.dp)).background(p.bg2).padding(horizontal = 6.dp, vertical = 3.dp))
             }
+            if (t.n > 0 && t.ai >= t.n) {   // українські субтитри ШІ є для всіх серій
+                Text("CC UA", style = mono(10.sp, FontWeight.Bold), color = Color.White,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = .72f)).border(1.dp, Color.White.copy(alpha = .35f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 5.dp, vertical = 3.dp))
+            }
         }
         Spacer(Modifier.height(6.dp))
         Text(t.title, style = body(13.sp, FontWeight.SemiBold), color = p.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)

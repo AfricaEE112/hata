@@ -333,7 +333,12 @@ def anime_list_json():
     series = anime_series()
     for sid, (top, _) in series.items():
         anilist_want(sid, top)      # у фоні, по черзі
-    out = [anime_info(sid, top, rows, st)[0] for sid, (top, rows) in series.items()]
+    done = ai_done_files()
+    out = []
+    for sid, (top, rows) in series.items():
+        info = anime_info(sid, top, rows, st)[0]
+        info['ai'] = sum(1 for r in rows if r['id'] in done)     # серій з українськими субтитрами ШІ
+        out.append(info)
     out.sort(key=lambda a: nat_key(a['title']))
     return {'folder': C.anime, 'titles': out}
 

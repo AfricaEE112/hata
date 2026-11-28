@@ -690,6 +690,8 @@ code{font:13px var(--mono);color:var(--fg);background:rgba(var(--tint),.07);padd
 .acard:hover .poster,.acard:focus-visible .poster{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc),0 8px 28px var(--glow)}
 .poster .aep{position:absolute;z-index:2;left:6px;top:6px;padding:3px 7px;border-radius:6px;font:600 11px/1.2 var(--mono);background:var(--acc);color:var(--on)}
 .poster .aep.done{background:var(--bg2);color:var(--mute)}
+/* усі серії мають українські субтитри ШІ — щоб одразу видно, що вже перекладено */
+.poster .aai{position:absolute;z-index:2;right:6px;top:6px;padding:3px 6px;border-radius:6px;font:700 10.5px/1.2 var(--mono);letter-spacing:.02em;background:rgba(0,0,0,.72);color:#fff;border:1px solid rgba(255,255,255,.35)}
 .poster .pbar,.ep .pbar{position:absolute;z-index:2;left:0;right:0;bottom:0;height:3px;background:rgba(0,0,0,.45)}
 .poster .pbar i,.ep .pbar i{display:block;height:100%;background:var(--acc)}
 .ahead{display:flex;gap:24px;align-items:flex-end;margin:6px 0 26px}
