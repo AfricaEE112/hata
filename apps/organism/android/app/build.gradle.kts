@@ -11,7 +11,7 @@ val build = (System.getenv("ORGANISM_BUILD") ?: System.getenv("GITHUB_RUN_NUMBER
 
 android {
     namespace = "app.organism"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.organism"
