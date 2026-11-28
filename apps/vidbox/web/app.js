@@ -1722,6 +1722,10 @@ async function drawAiSet(st) {
   st = st || await api('/api/aisubs').catch(() => null);
   if (!st || !st.queue || !$('#aiBody')) return;
   const busy = st.install === 'run' || st.refixCur || (st.bench && st.bench.run) || st.queue.some(x => !['done', 'error'].includes(x.state));
+  // Поки йде переклад, розділ перемальовується кожні 4 с. Відкритий список «Готові субтитри» (з розгорнутими серіями,
+  // правками й прокруткою) переносимо в нову розмітку як є, інакше він закривався б сам.
+  const keepDone = $('#aiDone') && $('#aiDone').innerHTML.trim() ? $('#aiDone') : null;
+  if (keepDone) keepDone.remove();
   box.innerHTML = `<p class="note" style="margin-top:0">VidBox сам слухає відео (Whisper — прямо на цьому комп’ютері) і робить субтитри, а українською їх перекладає вибраний перекладач (локальна модель на ПК, Gemini, DeepL або Azure). Серія на 24 хв — орієнтовно 15–20 хв з англійських субтитрів і 30–50 хв, якщо треба розпізнавати звук; усе у фоні з низьким пріоритетом. Запустити — у плеєрі (кнопка CC → «Українські (ШІ)») або на сторінці аніме для всіх серій.</p>` +
     (!st.linux ? `<p class="warn">Поки працює лише на Linux (на Хаті).</p>`
     : !st.ready ? (st.install === 'run' ? `<p class="note">⏳ ${esc(st.log || 'Встановлюю…')} Це кілька хвилин.</p>`
@@ -1786,6 +1790,7 @@ async function drawAiSet(st) {
   };
   if ($('#aiBenchStop')) $('#aiBenchStop').onclick = async () => { drawAiSet(await post({op: 'bench_stop'})); toast('Зупиняю після поточної сцени'); };
   if ($('#aiBenchHist')) $('#aiBenchHist').onclick = () => aiBenchHist(post);
+  if (keepDone && $('#aiDone')) { $('#aiDone').replaceWith(keepDone); if ($('#aiDoneBtn')) $('#aiDoneBtn').textContent = 'Сховати'; }
   if ($('#aiDoneBtn')) $('#aiDoneBtn').onclick = () => { if ($('#aiDone').innerHTML) { $('#aiDone').innerHTML = ''; $('#aiDoneBtn').textContent = 'Показати'; } else aiDoneDraw(post); };
   $$('#aiHard [data-h]').forEach(b => b.onclick = async () => drawAiSet(await post({op: 'save', harden: b.dataset.h === '1'})));
   $$('#aiCtx [data-c]').forEach(b => b.onclick = async () => drawAiSet(await post({op: 'save', context: b.dataset.c === '1'})));
