@@ -14,6 +14,8 @@
 [from, to), але яких у пакеті вже немає (Mi Fitness їх переписав чи видалив), прибираються.
 Підсумки по добах рахуються з сирих записів під час читання: сон належить до доби, коли прокинувся.
 """
+import csv
+import io
 import json
 import math
 import os
@@ -44,6 +46,7 @@ CREATE INDEX IF NOT EXISTS ix_records ON records(kind, start);
 CREATE TABLE IF NOT EXISTS uploads(ts INTEGER, device TEXT, app TEXT, ip TEXT, wfrom INTEGER, wto INTEGER,
   n INTEGER, added INTEGER, removed INTEGER);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS days(date TEXT PRIMARY KEY, data TEXT, updated INTEGER);
 '''
 
 
@@ -64,6 +67,9 @@ def init(data_dir):
         if not _con.execute("SELECT 1 FROM meta WHERE k='key'").fetchone():
             _con.execute("INSERT INTO meta(k, v) VALUES('key', ?)", (secrets.token_hex(16),))
         _con.commit()
+        v = _con.execute("SELECT v FROM meta WHERE k='days_v'").fetchone()
+    if not v or v['v'] != DAYS_V:
+        recompute_all()
 
 
 def q(sql, a=()):
@@ -176,10 +182,16 @@ def ingest(d, ip=''):
                      wfrom, wto, len(rows), added, removed))
         cur.execute('DELETE FROM uploads WHERE ts < ?', (int(time.time()) - 90 * 86400,))
         _con.commit()
+    _store(_compute(_span_dates(wfrom - DAY_MS, wto + DAY_MS)))
     return {'added': added, 'removed': removed, 'n': len(rows)}
 
 
 # ───────────────────────── підсумки по добах ─────────────────────────
+# Підсумки кожної доби зберігаються в таблиці days (перераховуються після кожного пакета за його вікно),
+# щоб статистику можна було будь-коли вивантажити (експорт) без телефона.
+DAYS_V = '2'            # змінилась логіка підрахунку → при запуску перераховуємо всі доби
+BAND_APPS = ('com.xiaomi.wearable', 'com.mi.health')   # браслет має перевагу над кроками самого телефона
+
 
 def _date(ms):
     return time.strftime('%Y-%m-%d', time.localtime(ms / 1000))
@@ -193,80 +205,111 @@ def _midnight_ms(date):
     return int(time.mktime(time.strptime(date, '%Y-%m-%d'))) * 1000
 
 
-def days(n=30):
-    """Останні n діб (новіші першими) з усім, що відомо про кожну."""
-    n = max(1, min(int(n), 400))
-    today = _date(time.time() * 1000)
-    first = _midnight_ms(today) - (n - 1) * DAY_MS
-    dates = []
-    t = first + DAY_MS // 2
-    while len(dates) < n:
-        dates.append(_date(t))
+def _span_dates(a_ms, b_ms):
+    out, t = [], _midnight_ms(_date(a_ms)) + DAY_MS // 2
+    while t <= b_ms + DAY_MS // 2:
+        out.append(_date(t))
         t += DAY_MS
+    return out
+
+
+def _pick_src(by_src):
+    """Одне джерело на добу: браслет, якщо він щось записав, інакше — те, де найбільше."""
+    for a in BAND_APPS:
+        if by_src.get(a):
+            return a
+    return max(by_src, key=by_src.get)
+
+
+def _compute(dates):
+    """Рахує підсумки для вказаних діб із сирих записів. Повертає {дата: dict}."""
+    if not dates:
+        return {}
+    lo, hi = _midnight_ms(min(dates)) - 2 * DAY_MS, _midnight_ms(max(dates)) + 3 * DAY_MS
+    rows = q('SELECT kind, src, start, end, value, data FROM records WHERE start >= ? AND start < ? ORDER BY start', (lo, hi))
     D = {x: {'date': x} for x in dates}
-    rows = q('SELECT kind, src, start, end, value, data FROM records WHERE start >= ? ORDER BY start', (first - DAY_MS,))
-
-    def add(day, key, v):
-        if day in D:
-            D[day][key] = D[day].get(key, 0) + v
-
-    hr_by_day, sleeps = {}, []
+    add_ = {}                                # (kind, day) → {src: сума}
+    hr, singles, ex, sleeps = {}, {}, [], []
     for r in rows:
-        k, s, e, v = r['kind'], r['start'], r['end'], r['value']
+        k = r['kind']
         if k in ('steps', 'distance', 'kcal'):
-            add(_date(s), k, v)
+            m = add_.setdefault((k, _date(r['start'])), {})
+            m[r['src']] = m.get(r['src'], 0) + r['value']
         elif k == 'hr':
             for t, b in json.loads(r['data']):
-                hr_by_day.setdefault(_date(t), []).append((t, b))
+                hr.setdefault(_date(t), {})[t] = b          # той самий момент з двох записів — один раз
         elif k in ('rhr', 'spo2', 'hrv'):
-            D.get(_date(s), {}).setdefault('_' + k, []).append(v)
+            singles.setdefault((k, _date(r['start'])), []).append(r['value'])
         elif k == 'exercise':
-            add(_date(s), 'workouts', 1)
-            add(_date(s), 'workout_min', (e - s) / 60000)
+            ex.append(r)
         elif k == 'sleep':
             sleeps.append(r)
 
+    for (k, day), m in add_.items():
+        if day in D:
+            src = _pick_src(m)
+            D[day][k] = m[src]
+            if k == 'steps':
+                D[day]['steps_src'] = src
+
+    kept = []                                # тренування, що накладаються більш ніж наполовину, — дублікати
+    for r in ex:
+        if any(min(r['end'], o['end']) - max(r['start'], o['start']) > (r['end'] - r['start']) / 2 for o in kept):
+            continue
+        kept.append(r)
+        d = D.get(_date(r['start']))
+        if d is not None:
+            d['workouts'] = d.get('workouts', 0) + 1
+            d['workout_min'] = d.get('workout_min', 0) + (r['end'] - r['start']) / 60000
+
+    # сон: сесії, що накладаються, — одна ніч, переписана кілька разів; беремо найкращий запис
+    clusters = []
     for r in sleeps:
+        if clusters and r['start'] < clusters[-1]['end']:
+            clusters[-1]['end'] = max(clusters[-1]['end'], r['end'])
+            clusters[-1]['rs'].append(r)
+        else:
+            clusters.append({'end': r['end'], 'rs': [r]})
+    for c in clusters:
+        r = max(c['rs'], key=lambda x: (x['src'] in BAND_APPS, len(json.loads(x['data'] or '[]')), x['end'] - x['start']))
         day = _date(r['end'])
         if day not in D:
             continue
         d = D[day]
         stages = json.loads(r['data'] or '[]')
-        total = (r['end'] - r['start']) / 60000
         mins = {}
         for a, b, t in stages:
             mins[t] = mins.get(t, 0) + (b - a) / 60000
+        total = (r['end'] - r['start']) / 60000
         awake = mins.get(ST_AWAKE, 0) + mins.get(ST_AWAKE_BED, 0) + mins.get(ST_OUT, 0)
         asleep = total - awake if stages else total
-        longest = asleep > d.get('_longest', 0)
-        d['_longest'] = max(asleep, d.get('_longest', 0))
-        add(day, 'sleep_min', asleep)
-        add(day, 'deep_min', mins.get(ST_DEEP, 0))
-        add(day, 'light_min', mins.get(ST_LIGHT, 0) + mins.get(ST_SLEEPING, 0))
-        add(day, 'rem_min', mins.get(ST_REM, 0))
-        add(day, 'awake_min', awake)
-        if longest:
+        if asleep > d.get('_longest', 0):
+            d['_longest'] = asleep
             d['bedtime'], d['wakeup'] = _clock(r['start']), _clock(r['end'])
             d['_win'] = (r['start'], r['end'])
+        for key, v in (('sleep_min', asleep), ('deep_min', mins.get(ST_DEEP, 0)), ('rem_min', mins.get(ST_REM, 0)),
+                       ('light_min', mins.get(ST_LIGHT, 0) + mins.get(ST_SLEEPING, 0)), ('awake_min', awake)):
+            d[key] = d.get(key, 0) + v
+        d['sleeps'] = d.get('sleeps', 0) + 1
 
     for day, d in D.items():
-        hr = hr_by_day.get(day)
-        if hr:
-            bpm = [b for _, b in hr]
+        samples = hr.get(day) or {}
+        if samples:
+            bpm = list(samples.values())
             d['hr_avg'], d['hr_min'], d['hr_max'] = round(sum(bpm) / len(bpm)), min(bpm), max(bpm)
         # пульс спокою: із запису, якщо є; інакше — найнижчі 10 % пульсу під час головного сну
-        if d.get('_rhr'):
-            d['rhr'] = round(statistics.mean(d['_rhr']))
+        if singles.get(('rhr', day)):
+            d['rhr'] = round(statistics.mean(singles[('rhr', day)]))
         elif d.get('_win'):
             a, b = d['_win']
-            pool = (hr or []) + (hr_by_day.get(_date(a), []) if _date(a) != day else [])
-            night = sorted(bb for t, bb in pool if a <= t <= b)
+            pool = {**hr.get(_date(a), {}), **samples}
+            night = sorted(v for t, v in pool.items() if a <= t <= b)
             if len(night) >= 10:
                 low = night[:max(3, len(night) // 10)]
                 d['rhr'], d['rhr_sleep'] = round(sum(low) / len(low)), True
         for k in ('spo2', 'hrv'):
-            if d.get('_' + k):
-                d[k] = round(statistics.mean(d['_' + k]), 1)
+            if singles.get((k, day)):
+                d[k] = round(statistics.mean(singles[(k, day)]), 1)
         for k in ('steps', 'kcal', 'sleep_min', 'deep_min', 'light_min', 'rem_min', 'awake_min', 'workout_min'):
             if k in d:
                 d[k] = round(d[k])
@@ -274,7 +317,39 @@ def days(n=30):
             d['distance_km'] = round(d.pop('distance') / 1000, 2)
         for k in [k for k in d if k.startswith('_')]:
             del d[k]
-    return [D[x] for x in reversed(dates)]
+    return D
+
+
+def _store(D):
+    now = int(time.time())
+    with LOCK:
+        for day, d in D.items():
+            if len(d) > 1:
+                _con.execute('INSERT OR REPLACE INTO days(date, data, updated) VALUES(?,?,?)',
+                             (day, json.dumps(d, ensure_ascii=False, separators=(',', ':')), now))
+            else:
+                _con.execute('DELETE FROM days WHERE date=?', (day,))
+        _con.commit()
+
+
+def recompute_all():
+    span = q('SELECT MIN(start) a, MAX(end) b FROM records')[0]
+    if span['a']:
+        dates = _span_dates(span['a'] - DAY_MS, span['b'] + DAY_MS)
+        for i in range(0, len(dates), 31):
+            _store(_compute(dates[i:i + 31]))
+    with LOCK:
+        _con.execute("INSERT OR REPLACE INTO meta(k, v) VALUES('days_v', ?)", (DAYS_V,))
+        _con.commit()
+
+
+def days(n=30):
+    """Останні n діб (новіші першими) з таблиці days."""
+    n = max(1, min(int(n), 3650))
+    today = _date(time.time() * 1000)
+    dates = _span_dates(_midnight_ms(today) - (n - 1) * DAY_MS, _midnight_ms(today))[-n:]
+    stored = {r['date']: json.loads(r['data']) for r in q('SELECT date, data FROM days WHERE date >= ?', (dates[0],))}
+    return [stored.get(x, {'date': x}) for x in reversed(dates)]
 
 
 def summary(ds):
@@ -300,6 +375,12 @@ def summary(ds):
     }
 
 
+def _syncs(since):
+    """Скільки разів телефон синхронізувався: пакети (по одному на добу), що йшли підряд, — один сеанс."""
+    ts = [r['ts'] for r in q('SELECT ts FROM uploads WHERE ts > ? ORDER BY ts', (since,))]
+    return sum(1 for i, t in enumerate(ts) if i == 0 or t - ts[i - 1] > 300)
+
+
 def status():
     last = q('SELECT * FROM uploads ORDER BY rowid DESC LIMIT 1')
     counts = {r['kind']: r['n'] for r in q('SELECT kind, COUNT(*) n FROM records GROUP BY kind')}
@@ -307,10 +388,62 @@ def status():
     srcs = sorted({r['src'] for r in q('SELECT DISTINCT src FROM records') if r['src']})
     return {
         'last': dict(last[0]) if last else None,
-        'uploads_24h': q('SELECT COUNT(*) n FROM uploads WHERE ts > ?', (int(time.time()) - 86400,))[0]['n'],
+        'syncs_24h': _syncs(int(time.time()) - 86400),
         'counts': counts, 'sources': srcs,
         'first': _date(span['a']) if span['a'] else None, 'latest': _date(span['b']) if span['b'] else None,
     }
+
+
+# ───────────────────────── експорт ─────────────────────────
+
+COLS = [('date', 'дата'), ('sleep_min', 'сон, хв'), ('deep_min', 'глибокий, хв'), ('light_min', 'легкий, хв'),
+        ('rem_min', 'REM, хв'), ('awake_min', 'пробудження, хв'), ('bedtime', 'відбій'), ('wakeup', 'підйом'),
+        ('steps', 'кроки'), ('distance_km', 'км'), ('kcal', 'активні ккал'), ('rhr', 'пульс спокою'),
+        ('hr_avg', 'пульс сер.'), ('hr_min', 'пульс мін'), ('hr_max', 'пульс макс'), ('spo2', 'SpO2, %'),
+        ('hrv', 'HRV, мс'), ('workouts', 'тренувань'), ('workout_min', 'тренування, хв')]
+
+
+def export(n, fmt):
+    """Статистика по добах для вивантаження. fmt: md (текст для ШІ), csv, json. → (байти, тип, ім'я файла)"""
+    ds = [d for d in reversed(days(n)) if len(d) > 1]          # старші першими, лише доби з даними
+    stamp = time.strftime('%Y-%m-%d')
+    if fmt == 'json':
+        body = json.dumps({'exported': stamp, 'summary': summary(ds), 'days': ds}, ensure_ascii=False, indent=1)
+        return body.encode(), 'application/json; charset=utf-8', 'organism-%s.json' % stamp
+    cols = [c for c in COLS if any(d.get(c[0]) is not None for d in ds)] or COLS[:1]
+    cell = lambda d, k: '' if d.get(k) is None else str(d[k])
+    if fmt == 'csv':
+        buf = io.StringIO()
+        w = csv.writer(buf, lineterminator='\n')
+        w.writerow([h for _, h in cols])
+        w.writerows([[cell(d, k) for k, _ in cols] for d in ds])
+        return ('\ufeff' + buf.getvalue()).encode(), 'text/csv; charset=utf-8', 'organism-%s.csv' % stamp
+    s = summary(ds)
+    out = ['# Організм: дані з браслета за %d діб (%s … %s)' % (len(ds), ds[0]['date'] if ds else '—', ds[-1]['date'] if ds else '—'),
+           '',
+           'Джерело: Xiaomi Smart Band 10 → Mi Fitness → Health Connect → Хата. Вивантажено %s.' % stamp,
+           'Як рахується: сон — до доби, коли прокинувся (без пробуджень; кілька записів однієї ночі — один раз);',
+           'пульс спокою — середнє найнижчих 10 % пульсу під час головного сну; кроки — з браслета, якщо є, інакше з телефона.',
+           'Порожня клітинка — даних немає (браслет не носився або Mi Fitness не передав).',
+           '',
+           '## Середнє',
+           '- сон: %s (ночей %d, коротших за 7 год: %d)' % (_hm(s['sleep_min']), s['nights'], s['short_nights']),
+           '- відбій: %s' % ('%s, розкид %s' % (s['bedtime']['avg'], _hm(s['bedtime']['spread_min'])) if s['bedtime'] else '—'),
+           '- кроки: %s на день (днів %d)' % (int(s['steps']) if s['steps'] else '—', s['step_days']),
+           '- пульс спокою: %s' % (s['rhr'] or '—'),
+           '- тренувань: %d, разом %s' % (s['workouts'], _hm(s['workout_min'])),
+           '',
+           '## По добах',
+           '| ' + ' | '.join(h for _, h in cols) + ' |',
+           '|' + '---|' * len(cols)]
+    out += ['| ' + ' | '.join(cell(d, k) for k, _ in cols) + ' |' for d in ds]
+    out += ['', 'Проаналізуй: як я сплю (тривалість, регулярність, фази), активність, пульс спокою — що добре, що погіршується, '
+            'з чим це може бути пов’язано і 3–5 конкретних порад. Це не медична діагностика.']
+    return ('\n'.join(out) + '\n').encode(), 'text/markdown; charset=utf-8', 'organism-%s.md' % stamp
+
+
+def _hm(m):
+    return '—' if m is None else '%d:%02d' % (m // 60, round(m % 60))
 
 
 # ───────────────────────── HTTP (викликає core/hata.py) ─────────────────────────

@@ -755,6 +755,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json(house.events_json(qs.get('range', ['24h'])[0], qs.get('device', [None])[0]))
         if p == '/api/house/key':
             return self.json({'key': CONF['house_key'], 'url': 'http://%s/api/house/ingest' % (lan_ips() or ['<ip-хати>'])[0]})
+        if p == '/api/organism/export':
+            fmt = qs.get('fmt', ['md'])[0]
+            try:
+                n = int(qs.get('n', ['90'])[0])
+            except ValueError:
+                n = 90
+            body, ctype, name = organism.export(n, fmt if fmt in ('md', 'csv', 'json') else 'md')
+            extra = {} if 'inline' in qs else {'Content-Disposition': 'attachment; filename="%s"' % name}
+            return self.send(200, body, ctype, extra)
         if p.startswith('/api/organism/'):
             r = organism.api_get(p, qs, self.base_url())
             if r is not None:
@@ -762,10 +771,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.json({'error': 'not found'}, 404)
 
     def base_url(self):
-        """Адреса, якою користувач відкрив панель (через Tailscale HTTPS — https://…ts.net)."""
+        """Адреса Хати для телефона: Tailscale HTTPS (працює й поза домом), інакше — та, якою відкрили панель."""
         host = self.headers.get('X-Forwarded-Host') or self.headers.get('Host') or (lan_ips() or ['localhost'])[0]
-        proto = self.headers.get('X-Forwarded-Proto') or ('https' if host.endswith('.ts.net') else 'http')
-        return '%s://%s' % (proto, host)
+        if host.endswith('.ts.net'):
+            return 'https://' + host
+        if not DEMO:
+            ts = gazda({'do': 'tailscale', 'op': 'status'}, 20)
+            if ts.get('state') == 'Running' and ts.get('https') and ts.get('name'):
+                return 'https://' + ts['name']
+        return 'http://' + host
 
     def files_call(self, fn, *args):
         try:

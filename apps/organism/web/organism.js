@@ -7,6 +7,7 @@ const ORG = {n: +(localStorage.getItem('hata_orgn') || 30), st: null, days: null
 const ORG_NAMES = {sleep: 'сон', steps: 'кроки', distance: 'дистанція', kcal: 'калорії', hr: 'пульс', rhr: 'пульс спокою',
   spo2: 'SpO₂', hrv: 'HRV', exercise: 'тренування'};
 const ORG_APPS = {'com.xiaomi.wearable': 'Mi Fitness', 'com.mi.health': 'Mi Fitness'};
+const orgApp = x => ORG_APPS[x] || (x.startsWith('com.android.healthconnect.phone') ? 'сам телефон' : x);
 
 (function orgStyle() {
   if (document.getElementById('orgCss')) return;
@@ -66,10 +67,10 @@ function orgDraw() {
   }
   const l = st.last, s = ORG.days.summary;
   const counts = Object.entries(st.counts).map(([k, n]) => `${ORG_NAMES[k] || k} ${onum(n)}`).join(' · ');
-  const phone = `<dl class="kv"><dt>надсилав</dt><dd>${esc(oago(l.ts))} · за добу ${st.uploads_24h} раз(и)</dd>
+  const phone = `<dl class="kv"><dt>надсилав</dt><dd>${esc(oago(l.ts))}${st.syncs_24h > 1 ? ` · за добу ${st.syncs_24h} рази` : ''}</dd>
     <dt>апка</dt><dd>Організм ${esc(l.app)} · ${esc(l.device)}</dd>
     <dt>дані</dt><dd>${esc(st.first || '—')} … ${esc(st.latest || '—')}</dd>
-    <dt>джерела</dt><dd>${esc(st.sources.map(x => ORG_APPS[x] || x).join(', ') || '—')}</dd>
+    <dt>джерела</dt><dd>${esc(st.sources.map(orgApp).join(', ') || '—')}</dd>
     <dt>записів</dt><dd class="dim">${esc(counts)}</dd></dl>`;
   const bed = s.bedtime ? `${s.bedtime.avg} · розкид ${ohm(s.bedtime.spread_min)}` : '—';
   const avg = `<div class="hchips" style="margin-bottom:12px">${[7, 30, 90].map(n => `<button class="chip${ORG.n === n ? ' on' : ''}" data-on="${n}">${n} днів</button>`).join('')}</div>
@@ -81,7 +82,7 @@ function orgDraw() {
     <dt>тренування</dt><dd>${s.workouts} · ${ohm(s.workout_min)}</dd></dl>`;
   $('#oBody').innerHTML = `<div class="cols">${win('середнє за ' + ORG.n + ' днів', avg, {n: '⁶', id: 'oavg'})}${win('телефон', phone, {c: 'dim'})}</div>
     ${win('по добах', `<div class="oscroll">${orgTable(ORG.days.days.filter(d => !st.first || d.date >= st.first))}</div>`, {id: 'odays'})}
-    <div class="cols">${pair}</div>`;
+    <div class="cols">${win('експорт', orgExportHTML(), {c: 'acc', id: 'oexp'})}${pair}</div>`;
   orgBind();
 }
 
@@ -108,6 +109,14 @@ function orgTable(ds) {
   return `<table class="otable"><thead><tr><th>доба</th><th>сон</th><th>відбій–підйом</th><th>кроки</th><th>пульс: спокій · сер.</th><th>SpO₂</th><th>тренування</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
+ORG.exn = 90;
+function orgExportHTML() {
+  return `<p class="note" style="margin:0 0 12px">Статистика по добах зберігається на Хаті (organism.db). Вивантаж її текстом і встав у чат Claude для аналізу — або таблицею для Excel.</p>
+    <div class="hchips" style="margin-bottom:12px">${[[30, '30 днів'], [90, '90 днів'], [3650, 'усе']].map(([n, l]) => `<button class="chip${ORG.exn === n ? ' on' : ''}" data-exn="${n}">${l}</button>`).join('')}</div>
+    <div class="acts" style="margin:0"><button class="btn primary" id="oclaude">Скопіювати для Claude</button>
+    <a class="btn" href="/api/organism/export?fmt=md&n=${ORG.exn}">.md</a><a class="btn" href="/api/organism/export?fmt=csv&n=${ORG.exn}">CSV</a><a class="btn" href="/api/organism/export?fmt=json&n=${ORG.exn}">JSON</a></div>`;
+}
+
 function orgPairHTML() {
   const k = ORG.key || {};
   const link = `organism://pair?url=${encodeURIComponent(k.url || '')}&key=${encodeURIComponent(k.key || '')}`;
@@ -123,6 +132,13 @@ function orgBind() {
     ORG.n = +b.dataset.on; localStorage.setItem('hata_orgn', ORG.n);
     ORG.days = await api('/api/organism/days?n=' + ORG.n); orgDraw();
   });
+  $$('[data-exn]').forEach(b => b.onclick = () => { ORG.exn = +b.dataset.exn; $('#oexp .wbody').innerHTML = orgExportHTML(); orgBind(); });
+  if ($('#oclaude')) $('#oclaude').onclick = async () => {
+    const r = await fetch(`/api/organism/export?fmt=md&n=${ORG.exn}&inline=1`);
+    const text = await r.text();
+    try { await navigator.clipboard.writeText(text); toast('Скопійовано — встав у чат Claude'); }
+    catch (e) { location.href = `/api/organism/export?fmt=md&n=${ORG.exn}`; }
+  };
   if ($('#ocopy')) $('#ocopy').onclick = async () => {
     try { await navigator.clipboard.writeText(ORG.key.key); toast('Ключ скопійовано'); }
     catch (e) { toast(ORG.key.key); }
