@@ -108,6 +108,28 @@ with sync_playwright() as p:
     ev = pg.evaluate("async () => (await fetch('/api/house/events?range=24h')).json()")
     assert ev['gaps'] and ev['gaps'][0]['kind'] == 'power', ev
     pg.keyboard.press('4'); pg.wait_for_selector('#hchart svg'); pg.wait_for_timeout(500); shot('house')
+    # Організм: апка шле записи Health Connect по добах з власним ключем; повтор не дублює, зникле прибирається
+    ok_ = pg.evaluate("async () => (await fetch('/api/organism/key')).json()")['key']
+    now_ms = int(time.time() * 1000); H = 3600000
+    recs = [{'k': 'sleep', 'id': 'ci-sleep', 's': now_ms - 9 * H, 'e': now_ms - 1 * H, 'src': 'com.xiaomi.wearable',
+             'stages': [[now_ms - 9 * H, now_ms - 6 * H, 4], [now_ms - 6 * H, now_ms - 4 * H, 5], [now_ms - 4 * H, now_ms - 1 * H, 6]]},
+            {'k': 'hr', 'id': 'ci-hr', 's': now_ms - 9 * H, 'e': now_ms - 1 * H, 'samples': [[now_ms - 9 * H + i * 600000, 50 + i % 7] for i in range(48)]},
+            {'k': 'steps', 'id': 'ci-steps', 's': now_ms - 30 * 60000, 'e': now_ms - 20 * 60000, 'v': 1234}]
+    def org(key, rs):
+        req = urllib.request.Request('http://localhost/api/organism/ingest', headers={'Content-Type': 'application/json', 'X-Hata-Key': key},
+                                     data=json.dumps({'device': 'ci', 'app': 'ci', 'from': now_ms - 10 * H, 'to': now_ms,
+                                                      'kinds': ['sleep', 'hr', 'steps'], 'records': rs}).encode())
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, None
+    assert org('wrong', recs)[0] == 401, 'organism прийняв чужий ключ'
+    o1, o2, o3 = org(ok_, recs)[1], org(ok_, recs)[1], org(ok_, recs[:2])[1]
+    assert o1['added'] == 3 and o2['added'] == 0 and o3['removed'] == 1, (o1, o2, o3)
+    od = pg.evaluate("async () => (await fetch('/api/organism/days?n=7')).json()")
+    assert od['summary']['nights'] == 1 and od['summary']['sleep_min'] == 480 and od['summary']['rhr'], od['summary']
+    pg.keyboard.press('6'); pg.wait_for_selector('#odays table'); pg.wait_for_timeout(500); shot('organism')
     # Диски й копії: SMART на тестовому диску (файл) недоступний, але сторінка відкривається; копія на той самий диск робиться
     hh = pg.evaluate("async () => (await fetch('/api/disks/health')).json()")
     print('disk health:', [(d['names'], d['smart'].get('state')) for d in hh.get('disks', [])])
