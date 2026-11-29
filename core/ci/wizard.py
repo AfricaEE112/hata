@@ -129,6 +129,10 @@ with sync_playwright() as p:
     assert o1['added'] == 3 and o2['added'] == 0 and o3['removed'] == 1, (o1, o2, o3)
     od = pg.evaluate("async () => (await fetch('/api/organism/days?n=7')).json()")
     assert od['summary']['nights'] == 1 and od['summary']['sleep_min'] == 480 and od['summary']['rhr'], od['summary']
+    md = pg.evaluate("async () => (await fetch('/api/organism/export?fmt=md&n=7&inline=1')).text()")
+    assert '## По добах' in md and '480' in md, md[:400]
+    csv_ = pg.evaluate("async () => (await fetch('/api/organism/export?fmt=csv&n=7')).text()")
+    assert csv_.splitlines()[0].count('"сон, хв"') == 1, csv_[:200]
     pg.keyboard.press('6'); pg.wait_for_selector('#odays table'); pg.wait_for_timeout(500); shot('organism')
     # Диски й копії: SMART на тестовому диску (файл) недоступний, але сторінка відкривається; копія на той самий диск робиться
     hh = pg.evaluate("async () => (await fetch('/api/disks/health')).json()")
