@@ -325,6 +325,7 @@ function panelTop(s) {
   bar.innerHTML = `${who()}<nav aria-label="Розділи">${SECTIONS.map(([k, l, id]) => `<a href="#${id}" data-k="${k}"><span>${k}</span>${l}</a>`).join('')}` +
     `<a href="#files" data-k="3" data-files><span>3</span>файли</a><a href="#house" data-k="4" data-house><span>4</span>будинок</a>` +
     `<a href="#to" data-k="5" data-to><span>5</span>то<i class="tdot" id="toDot" hidden></i></a>` +
+    `<a href="#organism" data-k="6" data-org><span>6</span>організм</a>` +
     `<a class="ext" href="${esc(vidboxUrl(s))}">VidBox ↗</a></nav><span class="sp"></span>
     <dl class="stats"><div><dt>cpu</dt><dd id="tCpu">—</dd></div><div><dt>ram</dt><dd id="tRam">—</dd></div><div><dt>t°</dt><dd id="tTemp">—</dd></div>` +
     (b ? `<div><dt>бат</dt><dd style="display:flex;gap:6px;align-items:center">${segs(b.pct, 10).replace('class="segs ', 'style="width:52px;flex:none" class="segs ')}${b.pct}%</dd></div>` : '') +
@@ -333,9 +334,21 @@ function panelTop(s) {
   $$('.top nav a[data-k]').forEach(a => a.onclick = e => { e.preventDefault(); goSection(a.dataset.k); });
 }
 
-// Перехід до розділу: 1 — огляд, 2 — диски, 3 — файли, 4 — будинок, 5 — ТО.
+// «Організм» — окремий модуль (apps/organism/web/organism.js): вантажимо його, лише коли відкрили розділ.
+let orgScript;
+function organismOpen() {
+  orgScript = orgScript || new Promise((ok, fail) => {
+    const s = document.createElement('script');
+    s.src = '/organism/organism.js'; s.onload = ok; s.onerror = () => { orgScript = null; fail(); };
+    document.head.appendChild(s);
+  });
+  return orgScript.then(() => organismPage(), () => toast('Не вдалося відкрити «Організм»'));
+}
+
+// Перехід до розділу: 1 — огляд, 2 — диски, 3 — файли, 4 — будинок, 5 — ТО, 6 — організм.
 async function goSection(k) {
   $$('.top nav a').forEach(x => x.classList.toggle('on', x.dataset.k === k));
+  if (k === '6') return organismOpen();
   if (k === '2') return disksPage();
   if (k === '3') return filesPage();
   if (k === '4') return housePage();
@@ -1711,10 +1724,10 @@ function bindToLim() {
   };
 }
 
-// Клавіші 1–5 — до розділу панелі, як у btop.
+// Клавіші 1–6 — до розділу панелі, як у btop.
 document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || typing() || !$('.top nav a[data-k]')) return;
-  if (/^[1-5]$/.test(e.key)) goSection(e.key);
+  if (/^[1-6]$/.test(e.key)) goSection(e.key);
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#cpuG')) live(); });
 

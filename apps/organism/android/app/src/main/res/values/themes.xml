@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="o_bg">#FF161511</color>
+    <color name="o_acc">#FF7CC6B1</color>
+    <color name="ic_bg">#FF1D1B16</color>
+    <style name="Theme.Organism" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/o_bg</item>
+        <item name="android:colorBackground">@color/o_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:colorAccent">@color/o_acc</item>
+    </style>
+</resources>
