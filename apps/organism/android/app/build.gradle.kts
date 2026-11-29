@@ -33,7 +33,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 викидає з Compose, Health Connect і WorkManager усе, чого апка не кличе: ~8 МБ → ~2 МБ
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("organism")
         }
         debug {

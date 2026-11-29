@@ -4,7 +4,7 @@ name: Organism Android
 
 on:
   push:
-    branches: [main, organism]
+    branches: [main, organism, organism-small]
     paths:
       - "apps/organism/android/**"
       - ".github/workflows/organism-android.yml"
