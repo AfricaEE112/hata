@@ -1713,7 +1713,7 @@ let wantFs = false;   // наступне відео відкрити теж н�
 function aiStateText(a) {
   const pct = Math.round((a.p || 0) * 100) + ' %';
   return {queued: 'у черзі', audio: 'готую звук', model: 'завантажую модель (перший раз ~1,5 ГБ)', recog: `розпізнаю мову · ${pct}`, context: `читаю серію: персонажі, сленг, контекст · ${pct}`,
-    translate: `${a.src === 'subs' ? 'перекладаю англійські субтитри' : 'перекладаю українською'} · ${pct}`, done: 'готово', error: 'не вдалося'}[a.state] || a.state;
+    translate: `${a.src === 'subs' ? 'перекладаю англійські субтитри' : 'перекладаю українською'} · ${pct}`, done: 'готово', error: 'не вдалося', skip: 'пропущено'}[a.state] || a.state;
 }
 let aiSetT = 0;
 async function drawAiSet(st) {
@@ -1722,7 +1722,7 @@ async function drawAiSet(st) {
   if (!box) return;
   st = st || await api('/api/aisubs').catch(() => null);
   if (!st || !st.queue || !$('#aiBody')) return;
-  const busy = st.install === 'run' || st.refixCur || (st.bench && st.bench.run) || st.queue.some(x => !['done', 'error'].includes(x.state));
+  const busy = st.install === 'run' || st.refixCur || (st.bench && st.bench.run) || st.queue.some(x => !['done', 'error', 'skip'].includes(x.state));
   // Поки йде переклад, розділ перемальовується кожні 4 с. Відкритий список «Готові субтитри» (з розгорнутими серіями,
   // правками й прокруткою) переносимо в нову розмітку як є, інакше він закривався б сам.
   const keepDone = $('#aiDone') && $('#aiDone').innerHTML.trim() ? $('#aiDone') : null;
@@ -1733,8 +1733,8 @@ async function drawAiSet(st) {
       : `${st.install === 'error' ? `<p class="warn">${esc(st.log)}</p>` : ''}<button class="btn primary" id="aiInstall">${I.plus}Встановити розпізнавання</button><p class="note">Завантажиться ≈ 400 МБ, а з першим відео — модель ще ≈ 1,5 ГБ (швидша — ≈ 0,5 ГБ).</p>`)
     : `<div class="srow"><div class="sl"><b>Модель</b><small>Точніша — краще чує японську й шумні сцени; швидша — помітно швидше, але більше помилок.</small></div>
         <div class="sc"><div class="seg" id="aiModel"><button data-m="large-v3-turbo" class="${st.model === 'large-v3-turbo' ? 'on' : ''}">точніша</button><button data-m="small" class="${st.model === 'small' ? 'on' : ''}">швидша</button></div></div></div>
-      <div class="srow"><div class="sl"><b>Звідки брати текст</b><small>Якщо у відео є англійські субтитри, перекладати їх — текст від людей, точний час, серія за хвилину. Інакше — розпізнавати звук.</small></div>
-        <div class="sc"><div class="seg" id="aiSrc"><button data-src="subs" class="${st.source !== 'audio' ? 'on' : ''}">англ. субтитри</button><button data-src="audio" class="${st.source === 'audio' ? 'on' : ''}">завжди звук</button></div></div></div>
+      <div class="srow"><div class="sl"><b>Звідки брати текст</b><small>Англійські субтитри — текст від людей, точний час, серія за хвилину; серії без них пропускаються. «Субтитри або звук» — без англійських субтитрів розпізнавати звук на ноутбуці (довго, гучно, переклад з японської гірший). «Завжди звук» — розпізнавати навіть за наявності субтитрів.</small></div>
+        <div class="sc"><div class="seg" id="aiSrc"><button data-src="subs" class="${!['mixed', 'audio'].includes(st.source) ? 'on' : ''}">лише англ. субтитри</button><button data-src="mixed" class="${st.source === 'mixed' ? 'on' : ''}">субтитри або звук</button><button data-src="audio" class="${st.source === 'audio' ? 'on' : ''}">завжди звук</button></div></div></div>
       <div class="srow"><div class="sl"><b>Спершу прочитати серію</b><small>Перед перекладом модель (локальна або Gemini) читає всю серію: про що вона, хто з персонажів чоловік чи жінка (закінчення «втомився/втомилася»), як хто говорить, який сленг. Персонажі й терміни самі додаються в глосарій аніме — твої правки не змінюються. Плюс 1–3 запити на серію.</small></div>
         <div class="sc"><div class="seg" id="aiCtx"><button data-c="1" class="${st.context !== false ? 'on' : ''}">так</button><button data-c="0" class="${st.context === false ? 'on' : ''}">ні</button></div></div></div>
       <div class="srow"><div class="sl"><b>Перекласти бібліотеку</b><small>Додає в чергу всі серії аніме без українських субтитрів ШІ — по порядку серій, тож глосарій кожного тайтлу накопичується від першої до останньої. Серія ≈ 13–17 хв на локальній моделі з новим ядром і рецензентом (з англ. субтитрів); за ніч — 20–30 серій.</small></div>
@@ -1768,8 +1768,8 @@ async function drawAiSet(st) {
       ${trKey('azure', st.azure, `Microsoft Translator: 2 млн символів щомісяця безкоштовно (тариф F0). Ключ і регіон — у ресурсі Translator на portal.azure.com → «Keys and Endpoint».`)}</div>`) +
     (st.queue.length ? `<h3 style="margin:16px 0 6px">Черга</h3><div class="flist">${st.queue.map(x => `<div class="frow"><div><b>${esc(x.title)}</b>
         <small style="color:var(${x.state === 'error' ? '--red, #e66' : '--mute'})">${esc(aiStateText(x))}${x.via && x.state === 'done' ? ' · ' + (x.src === 'subs' ? 'з англ. субтитрів · ' : '') + TRN[x.via] : ''}${x.err ? ' — ' + esc(x.err) : ''}</small></div>
-        <button class="btn ghost icon" data-airm="${esc(x.id)}" title="${['done', 'error'].includes(x.state) ? 'Прибрати зі списку' : 'Скасувати'}" aria-label="Прибрати">${I.trash}</button></div>`).join('')}</div>
-      ${st.queue.some(x => ['done', 'error'].includes(x.state)) ? '<button class="btn ghost" id="aiClear" style="margin-top:8px">Прибрати готові</button>' : ''}` : '');
+        <button class="btn ghost icon" data-airm="${esc(x.id)}" title="${['done', 'error', 'skip'].includes(x.state) ? 'Прибрати зі списку' : 'Скасувати'}" aria-label="Прибрати">${I.trash}</button></div>`).join('')}</div>
+      ${st.queue.some(x => ['done', 'error', 'skip'].includes(x.state)) ? '<button class="btn ghost" id="aiClear" style="margin-top:8px">Прибрати готові</button>' : ''}` : '');
   const post = async b => { const r = await api('/api/aisubs', {method: 'POST', body: JSON.stringify(b)}); if (r.ok === false && r.error) toast(r.error); return r; };
   if ($('#aiInstall')) $('#aiInstall').onclick = async () => drawAiSet(await post({op: 'install'}));
   $$('#aiModel [data-m]').forEach(b => b.onclick = async () => drawAiSet(await post({op: 'save', model: b.dataset.m})));
@@ -2257,7 +2257,7 @@ function mountPlayer(vp, v, o) {
   }
   video.addEventListener('timeupdate', drawSubs);
   video.addEventListener('seeked', drawSubs);
-  const aiBusy = () => SB.ai && !['done', 'error'].includes(SB.ai.state);
+  const aiBusy = () => SB.ai && !['done', 'error', 'skip'].includes(SB.ai.state);
   async function aiPoll() {            // чекаємо субтитри ШІ, поки відкритий плеєр
     clearTimeout(SB.poll);
     if (dead || !aiBusy()) return;

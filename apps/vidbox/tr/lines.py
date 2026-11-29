@@ -71,10 +71,10 @@ def is_japanese(text):
     return good / len(words) >= 0.85
 
 
-def _kind(text, overlap):
+def _kind(text, overlap, src='en'):
     if CREDITS.search(text):
         return 'credits'
-    if is_japanese(text):
+    if src == 'en' and is_japanese(text):       # японське серед англійських субтитрів — караоке; з Whisper це сам текст
         return 'jp'
     if '♪' in text or '♫' in text:
         return 'song'
@@ -88,7 +88,7 @@ def _kind(text, overlap):
     return 'dialog'
 
 
-def prepare(segs):
+def prepare(segs, src='en'):
     """segs — [(start, end, text)] у порядку часу (як з read_vtt/Whisper). Повертає [Line] з n від 0.
     Порожні репліки лишаються (з порожнім en) — щоб номери збігалися з вихідним файлом."""
     lines = []
@@ -99,7 +99,7 @@ def prepare(segs):
         prev_ = lines[i - 1] if i else None
         next_ = lines[i + 1] if i + 1 < len(lines) else None
         overlap = bool((prev_ and prev_.end > ln.start + 0.05) or (next_ and next_.start < ln.end - 0.05))
-        ln.kind = _kind(ln.en, overlap) if ln.en else 'dialog'
+        ln.kind = _kind(ln.en, overlap, src) if ln.en else 'dialog'
         if next_ and ln.en and next_.en and ln.kind == next_.kind == 'dialog':
             ends = re.search(r'[.!?…]["»”)]*$', ln.en)
             ln.cont = bool(not ends and next_.start - ln.end < 1.0 and

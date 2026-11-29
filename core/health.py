@@ -1097,10 +1097,10 @@ class Collector:
         active = 0
         for it in q if isinstance(q, list) else []:
             vid, stt = str(it.get('id')), it.get('state')
-            if stt not in ('done', 'error') and stt:
+            if stt not in ('done', 'error', 'skip') and stt:
                 active += 1
             old = seen.get(vid)
-            if stt in ('audio', 'model', 'recog', 'translate', 'context') and (not old or old[0] in ('queued', 'done', 'error')):
+            if stt in ('audio', 'model', 'recog', 'translate', 'context') and (not old or old[0] in ('queued', 'done', 'error', 'skip')):
                 seen[vid] = [stt, now]
             elif stt in ('done', 'error') and old and old[0] not in ('done', 'error'):
                 took = now - old[1] if old[0] != 'queued' else None
@@ -1111,6 +1111,8 @@ class Collector:
                 else:
                     self.s.event(now, 'vb_error', vid, 'yel', 'Субтитри ШІ: помилка — %s' % str(it.get('err') or '')[:160])
                 seen[vid] = [stt, now]
+            elif stt == 'skip' and (not old or old[0] != 'skip'):
+                seen[vid] = [stt, now]                 # пропущено (немає англійських субтитрів) — не помилка й не «готово»
             elif not old:
                 seen[vid] = [stt or 'queued', now]
         ids = {str(it.get('id')) for it in q if isinstance(it, dict)}

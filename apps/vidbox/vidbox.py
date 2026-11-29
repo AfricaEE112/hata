@@ -3169,7 +3169,7 @@ def translate_new(url, lines, src, progress=None):
     """Нове ядро (tr/pipeline.py): номери реплік, єдина перевірка, адресні виправлення, звіт → TR_CTX.qa."""
     from tr import pipeline, prepare
     segs = [(i * 4.0, i * 4.0 + 3.0, t) for i, t in enumerate(lines)]
-    ls = prepare(segs)
+    ls = prepare(segs, src or 'en')
     if getattr(TR_CTX, 'times', None) and len(TR_CTX.times) == len(ls):    # справжні таймінги — для сцен
         for ln, (a, b) in zip(ls, TR_CTX.times):
             ln.start, ln.end = a, b
@@ -3353,6 +3353,8 @@ def ai_job_run(it):
     TR_CTX.ctx, TR_CTX.auto_items = '', []
     st = lambda **kw: ai_set(vid, **kw)
     have = [f for f in (os.listdir(out) if os.path.isdir(out) else []) if f.endswith('.srt') and f != 'uk.srt']
+    if (C.cfg.get('ai_source') or 'subs') == 'subs':       # лише англійські субтитри — розпізнане зі звуку не перекладаємо
+        have = [f for f in have if f == 'en.srt']
     if have and key and not os.path.exists(os.path.join(out, 'uk.srt')):
         try:                             # розпізнане вже є (раніше не було ключа) — лише перекласти
             segs = read_srt(os.path.join(out, have[0]))
@@ -3371,6 +3373,9 @@ def ai_job_run(it):
             SUBS_CACHE.pop(vid, None)
             return ai_set(vid, state='error', err=str(e)[-300:])
     src_n = ai_text_source(r) if key else None
+    if src_n is None and (C.cfg.get('ai_source') or 'subs') == 'subs':      # лише з англійських субтитрів — без них пропускаємо
+        SUBS_CACHE.pop(vid, None)
+        return ai_set(vid, state='skip', p=0, err='немає англійських субтитрів' if key else 'немає ключа перекладача')
     if src_n is not None:                # є англійські субтитри — перекладаємо їх: текст від людей, час точний, без Whisper
         try:
             ai_set(vid, state='translate', p=0, lang='en', src='subs')
@@ -3493,6 +3498,10 @@ def ai_wait(vid, e):
 def ai_loop():
     if ai_ready():                   # старі встановлення ШІ — докласти словник для перевірки перекладу
         threading.Thread(target=ai_tr_deps, daemon=True).start()
+    try:
+        ai_purge_foreign_uk()
+    except Exception as e:
+        print('Субтитри ШІ: перевірка японських «перекладів» не вдалась:', repr(e), flush=True)
     with AI_LOCK:                    # після перезапуску незавершене — знову в чергу
         q = ai_queue()
         for it in q:
@@ -3563,7 +3572,7 @@ def ai_refix_one(vid):
     TR_CTX.times = [(x['s'], x['e']) for x in segs]
     TR_CTX.vid, TR_CTX.state = vid, None
     ai_context(vid, r, [x['t'] for x in segs], src, lambda **kw: None)     # аналіз — з кешу context.json
-    ls = prepare([(x['s'], x['e'], x['t']) for x in segs])
+    ls = prepare([(x['s'], x['e'], x['t']) for x in segs], src or 'en')
     prev = {l.get('n'): l for l in rep_old.get('lines') or []}
     for ln, b in zip(ls, blocks):
         ln.uk = b['t'].replace('\n', ' ').strip()
@@ -3627,6 +3636,32 @@ def ai_refix_next():
         if rep and (rep.get('meta') or {}).get('refix_ver') != REFIX_VER and qa_doubt(rep) > 0:
             return vid
     return None
+
+
+def ai_purge_foreign_uk():
+    """Серії, де «переклад» лишився японським (нове ядро до 29.11 вважало японські рядки караоке й не перекладало їх, коли
+    текст розпізнав Whisper): прибираємо uk.srt і звіт — щоб не рахувались готовими. Розпізнаний оригінал лишається."""
+    root, n = os.path.join(C.data, 'aisubs'), 0
+    jp = re.compile(r'[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]')
+    for vid in os.listdir(root) if os.path.isdir(root) else []:
+        f = os.path.join(root, vid, 'uk.srt')
+        if not (ID_RE.fullmatch(vid) and os.path.exists(f)):
+            continue
+        try:
+            ts = [b['t'] for b in srt_blocks(f) if b['t']]
+        except (OSError, UnicodeError):
+            continue
+        if ts and sum(1 for t in ts if jp.search(t)) > len(ts) * 0.3:
+            for x in ('uk.srt', 'qa.json', 'progress.json'):
+                try:
+                    os.remove(os.path.join(root, vid, x))
+                except OSError:
+                    pass
+            SUBS_CACHE.pop(vid, None)
+            n += 1
+    if n:
+        print('Субтитри ШІ: прибрано %d «перекладів», що лишились японською' % n, flush=True)
+    return n
 
 
 def ai_done_files():
@@ -4078,7 +4113,7 @@ def ai_post(d):
         return dict(gloss_put(sid, d.get('notes'), d.get('items')), ok=True)
     elif op == 'clear':
         with AI_LOCK:
-            ai_save_queue([it for it in ai_queue() if it['state'] not in ('done', 'error')])
+            ai_save_queue([it for it in ai_queue() if it['state'] not in ('done', 'error', 'skip')])
     elif op == 'save':
         if str(d.get('gemini') or '').strip():          # новий ключ Gemini — одразу перевіряємо й вибираємо модель
             try:
@@ -4136,7 +4171,7 @@ def ai_post(d):
                 C.cfg['ai_review'] = d['review']
             if isinstance(d.get('refix'), bool):
                 C.cfg['ai_refix'] = d['refix']
-            if d.get('source') in ('subs', 'audio'):
+            if d.get('source') in ('subs', 'mixed', 'audio'):
                 C.cfg['ai_source'] = d['source']
         save_config()
     elif op == 'usage':
