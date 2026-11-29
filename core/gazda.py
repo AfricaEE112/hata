@@ -286,6 +286,7 @@ def do_power(a):
     op = a.get('op')
     if op not in ('reboot', 'poweroff'):
         raise Fail('Невідома дія')
+    print('gazda: %s з панелі' % op, flush=True)                      # ТО після запуску напише, як вимкнули
     threading.Timer(2, lambda: run(['systemctl', op], 30)).start()   # спершу відповідаємо панелі
     return {}
 

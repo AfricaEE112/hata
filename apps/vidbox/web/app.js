@@ -1748,6 +1748,9 @@ async function drawAiSet(st) {
         <div class="sc"><div class="seg" id="aiHard"><button data-h="1" class="${st.harden !== false ? 'on' : ''}">так</button><button data-h="0" class="${st.harden === false ? 'on' : ''}">ні</button></div></div></div>
       <div class="srow"><div class="sl"><b>Швидкість</b><small>Максимальна — усі 8 потоків процесора, і Хата на час розпізнавання вмикає режим продуктивності: швидше, але ноутбук гарячіший і вентилятор гучніший. Якість однакова.</small></div>
         <div class="sc"><div class="seg" id="aiSpeed"><button data-s="normal" class="${st.speed !== 'max' ? 'on' : ''}">звичайна</button><button data-s="max" class="${st.speed === 'max' ? 'on' : ''}">максимальна</button></div></div></div>
+      ${st.speed === 'max' ? `<div class="srow"><div class="sl"><b>Тихі години</b><small>У цей час розпізнавання на ноутбуці йде лише звичайною швидкістю — без вентилятора на 100 %. Переклад на ПК це не зачіпає.${st.quiet && st.quietNow ? '<br><span style="color:var(--acc)">Зараз тихі години.</span>' : ''}</small></div>
+        <div class="sc"><div class="seg" id="aiQuiet"><button data-q="1" class="${st.quiet !== false ? 'on' : ''}">так</button><button data-q="0" class="${st.quiet === false ? 'on' : ''}">ні</button></div>
+        ${st.quiet !== false ? `<label class="sel" style="margin-left:8px"><select id="aiQFrom" aria-label="Початок тихих годин">${[...Array(24).keys()].map(h => `<option value="${h}"${h === st.quietFrom ? ' selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select></label>–<label class="sel"><select id="aiQTo" aria-label="Кінець тихих годин">${[...Array(24).keys()].map(h => `<option value="${h}"${h === st.quietTo ? ' selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select></label>` : ''}</div></div>` : ''}
       <div class="srow"><div class="sl"><b>Перекладач</b><small>Перекладає основний; коли в нього скінчився ліміт — наступний, у якого є ключ. ${!(st.local || st.gemini || st.deepl || st.azure) ? 'Без жодного ключа будуть лише субтитри мовою оригіналу.' : ''}</small></div>
         <div class="sc"><div class="seg" id="aiMain">${['local', 'gemini', 'deepl', 'azure'].map(k => `<button data-tm="${k}" class="${st.trMain === k ? 'on' : ''}">${TRN[k]}</button>`).join('')}</div></div></div>
       ${trLocal(st)}
@@ -1771,6 +1774,8 @@ async function drawAiSet(st) {
   if ($('#aiInstall')) $('#aiInstall').onclick = async () => drawAiSet(await post({op: 'install'}));
   $$('#aiModel [data-m]').forEach(b => b.onclick = async () => drawAiSet(await post({op: 'save', model: b.dataset.m})));
   $$('#aiSpeed [data-s]').forEach(b => b.onclick = async () => drawAiSet(await post({op: 'save', speed: b.dataset.s})));
+  $$('#aiQuiet [data-q]').forEach(b => b.onclick = async () => drawAiSet(await post({op: 'save', quiet: b.dataset.q === '1'})));
+  [['#aiQFrom', 'quietFrom'], ['#aiQTo', 'quietTo']].forEach(([id, k]) => { if ($(id)) $(id).onchange = async e => drawAiSet(await post({op: 'save', [k]: +e.target.value})); });
   if ($('#aiPin')) $('#aiPin').onchange = async e => { drawAiSet(await post({op: 'save', localPin: e.target.value})); toast(e.target.value ? 'Перекладатиме ' + e.target.value : 'Модель — як у LM Studio'); };
   $$('#aiPar [data-par]').forEach(b => b.onclick = async () => drawAiSet(await post({op: 'save', localPar: +b.dataset.par})));
   $$('#aiAdl [data-al]').forEach(b => b.onclick = async () => drawAiSet(await post({op: 'save', adultLocal: b.dataset.al === '1'})));

@@ -3403,7 +3403,7 @@ def ai_job_run(it):
             raise RuntimeError('не вдалося дістати звук: ' + res.stderr.decode('utf-8', 'replace')[-200:])
         ai_set(vid, state='model' if not os.path.isdir(ai_dir('models')) else 'recog', p=0)
         model = C.cfg.get('ai_model') if C.cfg.get('ai_model') in AI_MODELS else AI_MODELS[0]
-        fast = C.cfg.get('ai_speed') == 'max'
+        fast = C.cfg.get('ai_speed') == 'max' and not ai_quiet_now()     # тихі години — лише звичайна швидкість
         # звичайна: потік на ядро, найнижчий пріоритет; максимальна: усі потоки процесора, пріоритет вищий,
         # а Хата (gazda) на цей час вмикає режим продуктивності. Якість та сама — модель і пошук ті самі.
         threads = (os.cpu_count() or 4) if fast else max(1, min(4, (os.cpu_count() or 4) // 2 or 1))
@@ -3431,6 +3431,12 @@ def ai_job_run(it):
                 if time.time() - last > 3:
                     last = time.time()
                     ai_set(vid, p=j['p'])
+                    if fast and ai_quiet_now():          # почались тихі години — Хата повертає вентилятори й профіль як було
+                        fast = False
+                        try:
+                            os.remove(ai_dir('boost'))
+                        except OSError:
+                            pass
         err = proc.stderr.read()
         proc.wait()
         AI['proc'] = None
@@ -3468,6 +3474,15 @@ def ai_job_run(it):
                 os.remove(f)
             except OSError:
                 pass
+
+
+def ai_quiet_now(t=None):
+    """Тихі години (типово 23:00–09:00): розпізнавання на ноутбуці лише звичайною швидкістю, без вентиляторів на 100 %."""
+    if not C.cfg.get('ai_quiet', True):
+        return False
+    a, b = int(C.cfg.get('ai_quiet_from', 23)) % 24, int(C.cfg.get('ai_quiet_to', 9)) % 24
+    h = time.localtime(t).tm_hour
+    return a != b and (a <= h < b if a < b else h >= a or h < b)
 
 
 def ai_wait(vid, e):
@@ -3789,7 +3804,8 @@ def ai_status():
     for it in q:
         r = DB.one('SELECT title, folder FROM videos WHERE id=?', (it['id'],))
         it['title'] = r['title'] if r else '(файл зник)'
-    return {'ready': ai_ready(), 'install': AI['install'], 'log': AI['log'], 'model': C.cfg.get('ai_model') or AI_MODELS[0], 'speed': C.cfg.get('ai_speed') or 'normal', 'source': C.cfg.get('ai_source') or 'subs', 'context': C.cfg.get('ai_context', True), 'harden': C.cfg.get('ai_harden', True), 'adultLocal': C.cfg.get('ai_adult_local', True), 'localPar': C.cfg.get('local_parallel') or 1,
+    return {'ready': ai_ready(), 'install': AI['install'], 'log': AI['log'], 'model': C.cfg.get('ai_model') or AI_MODELS[0], 'speed': C.cfg.get('ai_speed') or 'normal',
+            'quiet': C.cfg.get('ai_quiet', True), 'quietFrom': int(C.cfg.get('ai_quiet_from', 23)), 'quietTo': int(C.cfg.get('ai_quiet_to', 9)), 'quietNow': ai_quiet_now(), 'source': C.cfg.get('ai_source') or 'subs', 'context': C.cfg.get('ai_context', True), 'harden': C.cfg.get('ai_harden', True), 'adultLocal': C.cfg.get('ai_adult_local', True), 'localPar': C.cfg.get('local_parallel') or 1,
             'localPin': C.cfg.get('local_pin') or '', 'localModels': C.cfg.get('local_models') or [],
             'trCore': C.cfg.get('tr_core') or 'new', 'review': C.cfg.get('ai_review', True),
             'refix': C.cfg.get('ai_refix', True), 'refixCur': ai_refix_label(),
@@ -4099,6 +4115,11 @@ def ai_post(d):
                 C.cfg['ai_model'] = d['model']
             if d.get('speed') in ('normal', 'max'):
                 C.cfg['ai_speed'] = d['speed']
+            if isinstance(d.get('quiet'), bool):
+                C.cfg['ai_quiet'] = d['quiet']
+            for k, ck in (('quietFrom', 'ai_quiet_from'), ('quietTo', 'ai_quiet_to')):
+                if isinstance(d.get(k), int) and 0 <= d[k] <= 23:
+                    C.cfg[ck] = d[k]
             if isinstance(d.get('context'), bool):
                 C.cfg['ai_context'] = d['context']
             if isinstance(d.get('harden'), bool):
@@ -5058,7 +5079,7 @@ DEFAULTS = {
     # субтитри ШІ: ключі перекладачів і вибір (без них у DEFAULTS load_config їх відкидав — ключі зникали після перезапуску)
     'deepl_key': '', 'gemini_key': '', 'gemini_model': '', 'azure_key': '', 'azure_region': '', 'tr_main': 'gemini',
     'local_url': '', 'local_key': '', 'local_model': '',
-    'ai_model': 'large-v3-turbo', 'ai_speed': 'normal', 'ai_source': 'subs', 'ai_context': True, 'ai_harden': True, 'ai_adult_local': True, 'local_parallel': 1, 'local_pin': '', 'local_models': [], 'tr_core': 'new', 'ai_review': True, 'ai_refix': True,
+    'ai_model': 'large-v3-turbo', 'ai_speed': 'normal', 'ai_quiet': True, 'ai_quiet_from': 23, 'ai_quiet_to': 9, 'ai_source': 'subs', 'ai_context': True, 'ai_harden': True, 'ai_adult_local': True, 'local_parallel': 1, 'local_pin': '', 'local_models': [], 'tr_core': 'new', 'ai_review': True, 'ai_refix': True,
     'cache_gb': 30, 'frames_cache_gb': 3, 'sprites': True,
     'autoplay_next': True, 'next_delay': 8, 'resume': True,
     'ui': {'sort': 'score', 'dir': 'desc', 'group': 'all'},

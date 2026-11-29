@@ -329,6 +329,33 @@ def prev_boot_end():
         return None
 
 
+OFF_RULES = [      # (шаблон у журналі попереднього запуску, як вимкнули) — беремо останній збіг
+    (re.compile(r'critical temperature reached', re.I), 'від перегріву: спрацював аварійний поріг температури'),
+    (re.compile(r'Power key pressed', re.I), 'кнопкою живлення'),
+    (re.compile(r'gazda: (reboot|poweroff) з панелі'), 'з панелі Хати'),
+    (re.compile(r'critical battery|battery is (critically )?low|Critical power level', re.I), 'села батарея'),
+]
+
+
+def prev_boot_reason():
+    """('reboot'|'poweroff'|None, як вимкнули) — з кінця журналу попереднього запуску."""
+    try:
+        out = subprocess.run(['journalctl', '-b', '-1', '-n', '3000', '-o', 'cat', '-q', '--no-pager'], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None, None
+    kind = how = None
+    for line in out.splitlines()[-3000:]:
+        if 'System is rebooting' in line or 'Reached target System Reboot' in line or 'Reached target reboot' in line:
+            kind = 'reboot'
+        elif 'System is powering down' in line or 'Reached target System Power Off' in line or 'Reached target poweroff' in line:
+            kind = 'poweroff'
+        for rx, txt in OFF_RULES:
+            if rx.search(line):
+                how = txt
+    return kind, how
+
+
 def proc_stat():
     try:
         v = [int(x) for x in fread('/proc/stat').splitlines()[0].split()[1:]]
@@ -676,8 +703,13 @@ class Collector:
                 last_tick = prev_end
             if last_tick:
                 off = max(0, boot - last_tick)
+                self.close_episodes(last_tick, crash=not clean)     # режим продуктивності й перегрів, що тривали до вимкнення
+                kind, how = prev_boot_reason()
                 if clean:
-                    self.s.event(boot, 'boot', 'server', 'vio', 'Сервер увімкнувся (був вимкнений %s)' % dur_text(off), off)
+                    what = 'Сервер перезавантажився' if kind == 'reboot' else 'Сервер увімкнувся'
+                    det = ([('вимкнули ' if kind != 'reboot' else '') + how] if how else []) + ['не працював ' + dur_text(off)]
+                    self.s.event(boot, 'boot', 'server', 'yel' if how and 'перегр' in how else 'vio',
+                                 '%s (%s)' % (what, ', '.join(det)), off, {'kind': kind, 'how': how})
                 else:
                     self.s.event(boot, 'crash', 'server', 'red', 'Сервер вимкнувся раптово (без завершення роботи) — не працював %s. '
                                  'Буває, коли зникло світло й села батарея, або ноутбук завис' % dur_text(off), off)
@@ -685,6 +717,17 @@ class Collector:
                 self.s.event(now, 'boot', 'server', 'vio', 'Почато збір даних ТО')
             self.state['boot'] = boot
         self.state.pop('stopped', None)
+
+    def close_episodes(self, end, crash=False):
+        """Сервер вимикається (або вимкнувся раптово): закрити режим продуктивності й перегрів часом вимкнення."""
+        b = self.state.pop('boost', None)
+        if b and end > b[0]:
+            self.s.event(end, 'boost_off', 'boost', 'dim', 'Режим продуктивності вимкнено%s — тривав %s%s' % (
+                ' (сервер вимкнувся)' if crash else ' (вимкнення сервера)', dur_text(end - b[0]),
+                ', процесор до %d °C' % b[1] if b[1] else ''), end - b[0], {'max': b[1] or None})
+        h = self.state.pop('hot', None)
+        if h and end - h[0] >= 60 * 3:
+            self.s.event(h[0], 'cpu_hot', 'cpu', 'yel', 'Процесор грівся до %d °C %s' % (h[1], dur_text(end - h[0])), end - h[0], {'max': h[1]})
 
     def cpu(self, now, slow):
         ps = proc_stat()
@@ -986,7 +1029,8 @@ class Collector:
         except (OSError, subprocess.SubprocessError):
             return
         svc = self.state.setdefault('svc', {})
-        upd = now - (self.state.get('upd') or 0) < 600        # щойно оновились — перезапуски вже описані подією «Хату оновлено»
+        # щойно оновились чи увімкнулись — перезапуски вже описані подією «Хату оновлено» / «Сервер увімкнувся»
+        upd = now - (self.state.get('upd') or 0) < 600 or now - (self.state.get('boot') or 0) < 600
         restarted = []
         for block in out.split('\n\n'):
             kv = dict(l.split('=', 1) for l in block.splitlines() if '=' in l)
@@ -1034,7 +1078,7 @@ class Collector:
         self.add(now, 'boost', 1 if on else 0)
         b = self.state.get('boost')
         if on and not b:
-            self.state['boost'] = [now, 0]
+            self.state['boost'] = [now, cpu_temp() or 0]
             self.s.event(now, 'boost_on', 'boost', 'dim', 'Режим продуктивності (субтитри ШІ): кулери на 100 %')
         elif on and b:
             b[1] = max(b[1], cpu_temp() or 0)
@@ -1119,6 +1163,14 @@ def start(g, path=DB_PATH):
 def stop():
     """gazda завершується (вимкнення, перезавантаження, оновлення): дописуємо буфер і позначку «вимкнено як слід»."""
     if COLLECTOR:
+        try:           # вимикається весь сервер (а не лише gazda на оновленні) — закриваємо епізоди зараз
+            down = subprocess.run(['systemctl', 'is-system-running'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  text=True, timeout=5).stdout.strip() == 'stopping'
+        except (OSError, subprocess.SubprocessError):
+            down = False
+        if down:
+            with LOCK:
+                COLLECTOR.close_episodes(int(time.time()))
         COLLECTOR.state['stopped'] = int(time.time())
         COLLECTOR.state['last_tick'] = int(time.time())
         COLLECTOR.save()
