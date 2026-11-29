@@ -1304,6 +1304,7 @@ ACTIONS = {
     'wifi': do_wifi,
     'timezone': do_timezone,
     'static_ip': do_static_ip,
+    'net_failover': lambda a: __import__('netfail').handle(sys.modules[__name__], a),
     'share': do_share,
     'disk_health': do_disk_health,
     'health': do_health,
@@ -1375,6 +1376,11 @@ def serve():
     except Exception as e:
         print('gazda: правило udev:', repr(e), flush=True)
     threading.Thread(target=keeper, daemon=True).start()
+    try:
+        import netfail                 # кабель без інтернету — тимчасово через Wi-Fi
+        netfail.start(sys.modules[__name__])
+    except Exception as e:
+        print('gazda: запасний інтернет не запустився:', repr(e), flush=True)
     global HEALTH
     try:
         import health

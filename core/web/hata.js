@@ -403,7 +403,7 @@ async function panel(soft) {
     svcRow('tailscale', ts.state === 'Running' ? 'доступ звідусіль' : ts.installed ? 'не підключено' : 'не встановлено', ts.state === 'Running' ? 'active' : 'вимкнено', '') +
     `<div class="row svc"><div class="l"><b><span class="okdot always"></span>gazda</b><small>керує системою, не зупиняється</small></div><div class="r"><span class="st" style="color:var(--yel)">завжди</span></div></div>`;
 
-  const net = `<div id="ifaces"><p class="note" style="margin:0"><span class="spin"></span></p></div><div id="pinBox"></div>
+  const net = `<div id="ifaces"><p class="note" style="margin:0"><span class="spin"></span></p></div><div id="nfBox"></div><div id="pinBox"></div>
     <dl class="kv" style="margin-top:12px"><dt>ім'я</dt><dd>${esc(s.host)}.local</dd>
       <dt>tailscale</dt><dd>${ts.state === 'Running' ? `<span class="okdot"></span>${esc(ts.name)}` : ts.installed ? 'не підключено' : 'не встановлено'}</dd>
       ${ts.state === 'Running' ? `<dt>ззовні</dt><dd class="link">${ts.https ? `<a href="https://${esc(ts.name)}:8443/">vidbox</a> · <a href="https://${esc(ts.name)}/">панель</a>`
@@ -524,6 +524,27 @@ async function netInfo() {
   }).join('');
   const html = rows || '<p class="note" style="margin:0">Мережевих адаптерів не знайдено.</p>';
   if ($('#ifaces').dataset.html !== html) { $('#ifaces').innerHTML = html; $('#ifaces').dataset.html = html; }
+  nfDraw(r.failover);
+}
+
+// Запасний інтернет: кабель «живий», а інтернету через нього немає — gazda тимчасово пускає інтернет через Wi-Fi.
+function nfDraw(f) {
+  const box = $('#nfBox');
+  if (!box || !f || f.ok === false) return;
+  const hm = t => new Date(t * 1000).toLocaleTimeString('uk-UA', {hour: '2-digit', minute: '2-digit'});
+  const txt = !f.on ? 'Вимкнено: якщо кабель лишиться без інтернету, сервер чекатиме, доки той повернеться.'
+    : f.active ? `<span style="color:var(--yel)">Зараз кабель без інтернету${f.since ? ` з ${hm(f.since)}` : ''} — інтернет іде через Wi-Fi${f.ssid ? ` «${esc(f.ssid)}»` : ''}. Коли кабель оживе, сервер сам повернеться на нього.</span>`
+    : !f.wifi ? 'Wi-Fi не підключено — переходити нема куди. Підключи мережу кнопкою «Wi-Fi» нижче.'
+    : !f.cable ? 'Кабель не підключено — інтернет і так іде через Wi-Fi.'
+    : 'Якщо кабель ~1 хв без інтернету, а через Wi-Fi він є, — сервер сам перейде на Wi-Fi й повернеться, щойно кабель оживе. Удома панель і VidBox лишаються на кабелі.';
+  const html = `<div class="row"><div class="l"><b>Запасний інтернет через Wi-Fi</b><small>${txt}</small></div>
+    <div class="r"><div class="seg" id="nfSeg" role="group" aria-label="Запасний інтернет через Wi-Fi"><button data-on="1" class="${f.on ? 'on' : ''}">так</button><button data-on="0" class="${f.on ? '' : 'on'}">ні</button></div></div></div>`;
+  if (box.dataset.html === html) return;
+  box.innerHTML = box.dataset.html = html;
+  $$('#nfSeg [data-on]').forEach(b => b.onclick = async () => {
+    const r = await api('/api/net/failover', {on: b.dataset.on === '1'}, 30000);
+    if (r.ok !== false) nfDraw(r);
+  });
 }
 
 // Постійна адреса вдома: кабель отримує фіксовану IP замість щоразу нової від роутера.
@@ -1686,7 +1707,7 @@ function toSysHTML() {
 
 const EVF = [['imp', 'важливі', null], ['disk', 'диски', ['disk_wake', 'disk_sleep', 'disk_gone', 'disk_back', 'smart', 'io_error', 'offline', 'guard']],
   ['usb', 'USB', ['usb_off', 'usb_on', 'usb_reset', 'usb_err', 'overcurrent']], ['power', 'живлення', ['ac_off', 'ac_on', 'boot', 'crash', 'cpu_hot', 'throttle_k', 'boost_on', 'boost_off']],
-  ['net', 'мережа', ['inet_down', 'inet_up', 'ip_change']], ['svc', 'служби', ['update', 'svc_crash', 'svc_restart', 'svc_down', 'oom', 'backup_ok', 'backup_fail', 'vb_done', 'vb_error']], ['all', 'усі', null]];
+  ['net', 'мережа', ['inet_down', 'inet_up', 'ip_change', 'net_wifi', 'net_cable']], ['svc', 'служби', ['update', 'svc_crash', 'svc_restart', 'svc_down', 'oom', 'backup_ok', 'backup_fail', 'vb_done', 'vb_error']], ['all', 'усі', null]];
 function toEvHTML() {
   const f = EVF.find(x => x[0] === TO.evf) || EVF[0];
   let ev = (TO.ev && TO.ev.events) || [];

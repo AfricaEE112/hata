@@ -1178,6 +1178,14 @@ def stop():
         COLLECTOR.save()
 
 
+def note_event(kind, subj, lvl, text, dur=None, data=None):
+    """Подія від інших частин gazda (запасний інтернет тощо)."""
+    if not STORE:
+        return
+    with LOCK:
+        STORE.event(int(time.time()), kind, subj, lvl, text, dur, data)
+
+
 def note_update(old, new, n=None, failed=False):
     """gazda оновлює Хату: одна подія замість трьох «службу перезапущено»."""
     if not COLLECTOR:

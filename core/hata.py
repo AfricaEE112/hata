@@ -144,6 +144,12 @@ def demo_gazda(req):
         if req.get('op') == 'clear':
             DEMO_STATE['static'] = {}
         return {'ok': True, 'static': DEMO_STATE.get('static') or {}}
+    if d == 'net_failover':
+        if req.get('op') == 'set':
+            DEMO_STATE['failover'] = bool(req.get('on'))
+        on = DEMO_STATE.get('failover', True)
+        return {'ok': True, 'on': on, 'active': False, 'since': None, 'cable': 'enx00e04c680001', 'wifi': 'wlo1',
+                'cableOk': True, 'wifiOk': None, 'checked': int(time.time()), 'ssid': 'Хатній'}
     if d == 'timezone':
         DEMO_STATE['tz'] = req.get('tz')
         return {'ok': True, 'tz': req.get('tz')}
@@ -703,6 +709,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             r = net_ifaces()
             r['wifi'] = gazda({'do': 'wifi', 'op': 'status'}, 20)
             r['static'] = gazda({'do': 'static_ip', 'op': 'status'}, 20).get('static') or {}
+            r['failover'] = gazda({'do': 'net_failover', 'op': 'status'}, 20)
             return self.json(r)
         if p == '/api/live':
             return self.json(live())
@@ -904,6 +911,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if d.get('op') not in ('set', 'clear'):
                 return self.json({'ok': False, 'error': 'Невідома дія'})
             return self.json(gazda({'do': 'static_ip', 'op': d['op'], 'iface': d.get('iface'), 'ip': d.get('ip')}, 200))
+        if p == '/api/net/failover':
+            return self.json(gazda({'do': 'net_failover', 'op': 'set', 'on': bool(d.get('on'))}, 30))
         if p == '/api/timezone':
             return self.json(gazda({'do': 'timezone', 'tz': d.get('tz')}, 60))
         if p == '/api/files':

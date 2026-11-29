@@ -202,6 +202,16 @@ with sync_playwright() as p:
     pg.keyboard.press('5'); pg.wait_for_selector('#toChart svg', timeout=60000); pg.wait_for_timeout(800); shot('to')
     pg.click('[data-tg="load"]'); pg.wait_for_timeout(800); shot('to-load')
     pg.keyboard.press('1'); pg.wait_for_selector('#sys')
+    # запасний інтернет через Wi-Fi: на CI Wi-Fi немає — рядок є, перемикач працює, маршрути не чіпаються
+    pg.wait_for_selector('#nfBox .row', timeout=30000)
+    nf = jget('/api/net')['failover']
+    print('запасний інтернет:', nf)
+    assert nf.get('on') is True and nf.get('active') is False and not nf.get('wifi'), nf
+    assert 'Wi-Fi не підключено' in pg.inner_text('#nfBox'), pg.inner_text('#nfBox')
+    nfp = lambda on: pg.evaluate("""async on => (await fetch('/api/net/failover', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                 body: JSON.stringify({on})})).json()""", on)
+    assert nfp(False).get('on') is False and nfp(True).get('on') is True
+    assert ' metric 10 ' not in subprocess.run(['ip', 'route'], capture_output=True, text=True).stdout
     pg.click('details.schemes summary'); pg.click('.schemes button[data-scheme="папір"]'); shot('panel-paper')
     pg.click('details.schemes summary'); pg.click('.schemes button[data-scheme="чай"]')
     lp = b.new_context(viewport={'width': 1100, 'height': 800}).new_page()
