@@ -31,6 +31,10 @@ import files   # noqa: E402 — модуль «Файли» поруч
 import house   # noqa: E402 — розділ «Будинок» (заміри від ESP)
 import backup  # noqa: E402 — розділ «Копії»
 import health  # noqa: E402 — лише для демо (справжнє ТО — у gazda)
+# «Організм» — окремий модуль у apps/organism/ (дані з браслета через телефон)
+ORG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'apps', 'organism')
+sys.path.insert(0, ORG_DIR)
+import organism  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, 'web')
@@ -651,8 +655,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def static(self, path):
         if path in ('', '/'):
             path = '/index.html'
-        base = FONTS if path.startswith('/fonts/') else WEB
-        rel = path[len('/fonts/'):] if path.startswith('/fonts/') else path.lstrip('/')
+        if path.startswith('/organism/'):
+            base, rel = os.path.join(ORG_DIR, 'web'), path[len('/organism/'):]
+        elif path.startswith('/fonts/'):
+            base, rel = FONTS, path[len('/fonts/'):]
+        else:
+            base, rel = WEB, path.lstrip('/')
         f = os.path.realpath(os.path.join(base, rel))
         if not f.startswith(os.path.realpath(base) + os.sep) or not os.path.isfile(f):
             return self.send(404, b'not found', 'text/plain')
@@ -747,7 +755,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json(house.events_json(qs.get('range', ['24h'])[0], qs.get('device', [None])[0]))
         if p == '/api/house/key':
             return self.json({'key': CONF['house_key'], 'url': 'http://%s/api/house/ingest' % (lan_ips() or ['<ip-хати>'])[0]})
+        if p.startswith('/api/organism/'):
+            r = organism.api_get(p, qs, self.base_url())
+            if r is not None:
+                return self.json(r)
         return self.json({'error': 'not found'}, 404)
+
+    def base_url(self):
+        """Адреса, якою користувач відкрив панель (через Tailscale HTTPS — https://…ts.net)."""
+        host = self.headers.get('X-Forwarded-Host') or self.headers.get('Host') or (lan_ips() or ['localhost'])[0]
+        proto = self.headers.get('X-Forwarded-Proto') or ('https' if host.endswith('.ts.net') else 'http')
+        return '%s://%s' % (proto, host)
 
     def files_call(self, fn, *args):
         try:
@@ -817,6 +835,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 return self.json({'ok': True, 'added': house.ingest(self.body(), self.client_address[0])})
             except house.Bad as e:
+                return self.json({'ok': False, 'error': str(e)}, 400)
+        if p == '/api/organism/ingest':     # від апки «Організм» на телефоні: за своїм ключем
+            k = self.headers.get('X-Hata-Key') or ''
+            if not k or not hmac.compare_digest(k, organism.key()):
+                self.body()
+                return self.json({'ok': False, 'error': 'key'}, 401)
+            try:
+                return self.json(dict(ok=True, **organism.ingest(self.body(), self.client_address[0])))
+            except organism.Bad as e:
                 return self.json({'ok': False, 'error': str(e)}, 400)
         d = self.body()
         if p == '/api/login':
@@ -911,6 +938,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 CONF['house_key'] = secrets.token_hex(12)
                 save(CONF)
             return self.json({'ok': True, 'key': CONF['house_key']})
+        if p.startswith('/api/organism/'):
+            r = organism.api_post(p, d)
+            if r is not None:
+                return self.json(r)
         if p == '/api/speedtest':
             return self.json(speedtest())
         if p == '/api/scheme':
@@ -946,6 +977,7 @@ def main():
         os.makedirs(DEMO_ROOT, exist_ok=True)
     save(CONF)
     house.init(DATA)
+    organism.init(DATA)
     threading.Thread(target=bk_scheduler, daemon=True).start()
     srv = Server(('0.0.0.0', PORT), Handler)
     print('Hata: панель на порту %d%s' % (PORT, ' (демо без gazda)' if DEMO else ''), flush=True)

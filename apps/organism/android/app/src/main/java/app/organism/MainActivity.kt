@@ -63,11 +63,55 @@ data class UiState(
     val loading: Boolean = false,
     val report: Report? = null,
     val error: String? = null,
+    val sync: SyncUi = SyncUi(),
+)
+
+/** Зв'язок з Хатою: адреса, стан відправки. */
+data class SyncUi(
+    val url: String = "",
+    val configured: Boolean = false,
+    val running: Boolean = false,
+    val progress: String? = null,
+    val lastOk: Long = 0,
+    val lastDays: Int = 0,
+    val error: String? = null,
 )
 
 class OrganismVM(app: Application) : AndroidViewModel(app) {
     val health = Health(app)
-    val state = MutableStateFlow(UiState())
+    private val prefs = Prefs(app)
+    val state = MutableStateFlow(UiState(sync = syncUi()))
+
+    private fun syncUi(running: Boolean = false, progress: String? = null) = SyncUi(
+        url = prefs.url, configured = prefs.configured, running = running, progress = progress,
+        lastOk = prefs.lastOk, lastDays = prefs.lastDays, error = prefs.lastError,
+    )
+
+    /** Адреса й ключ — з кнопки «Підключити телефон» у панелі або вписані вручну. */
+    fun pair(url: String, key: String) {
+        val u = url.trim().trimEnd('/')
+        if (!(u.startsWith("http://") || u.startsWith("https://")) || key.isBlank()) {
+            state.update { it.copy(sync = it.sync.copy(error = "Потрібні адреса Хати (http://… або https://…) і ключ")) }
+            return
+        }
+        if (u != prefs.url) prefs.syncedDay = null       // нова Хата — надсилаємо історію заново
+        prefs.url = u; prefs.key = key
+        prefs.lastError = null
+        Sync.schedule(getApplication())
+        state.update { it.copy(sync = syncUi()) }
+        sync()
+    }
+
+    fun sync() {
+        if (state.value.sync.running) return
+        viewModelScope.launch {
+            state.update { it.copy(sync = syncUi(running = true, progress = "готуюсь…")) }
+            runCatching {
+                Sync.run(getApplication()) { i, n -> state.update { it.copy(sync = it.sync.copy(progress = "доба ${minOf(i + 1, n)} з $n")) } }
+            }
+            state.update { it.copy(sync = syncUi()) }
+        }
+    }
 
     fun refresh() = viewModelScope.launch {
         val st = health.status()
@@ -77,6 +121,8 @@ class OrganismVM(app: Application) : AndroidViewModel(app) {
             val granted = health.granted()
             state.update { it.copy(status = st, wanted = wanted, granted = granted, error = null) }
             if (granted.isNotEmpty() && state.value.report == null) read()
+            if (prefs.configured) Sync.schedule(getApplication())
+            state.update { it.copy(sync = if (it.sync.running) it.sync else syncUi()) }
         }.onFailure { e -> state.update { it.copy(status = st, error = e.message) } }
     }
 
@@ -100,11 +146,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) handlePair(intent)
         setContent {
             val s by vm.state.collectAsStateWithLifecycle()
             Screen(
                 s,
                 onPermissions = { askPermissions.launch(s.wanted) },
+                onPair = vm::pair,
+                onSync = vm::sync,
                 onRead = vm::read,
                 onDays = vm::setDays,
                 onInstall = {
@@ -118,6 +167,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() { super.onResume(); vm.refresh() }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handlePair(intent)
+    }
+
+    private fun handlePair(i: Intent?) {
+        val u = i?.data ?: return
+        if (u.scheme != "organism" || u.host != "pair") return
+        val url = u.getQueryParameter("url").orEmpty()
+        val key = u.getQueryParameter("key").orEmpty()
+        vm.pair(url, key)
+        android.widget.Toast.makeText(this, "Підключено до Хати: $url", android.widget.Toast.LENGTH_LONG).show()
+    }
+
     @Suppress("DEPRECATION")
     private fun appName(pkg: String): String = runCatching {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
@@ -128,6 +191,8 @@ class MainActivity : ComponentActivity() {
 private fun Screen(
     s: UiState,
     onPermissions: () -> Unit,
+    onPair: (String, String) -> Unit,
+    onSync: () -> Unit,
     onRead: () -> Unit,
     onDays: (Int) -> Unit,
     onInstall: () -> Unit,
@@ -158,6 +223,7 @@ private fun Screen(
         }
 
         item { Permissions(s, onPermissions) }
+        if (s.granted.isNotEmpty()) item { HataCard(s.sync, onPair, onSync) }
 
         if (s.granted.isNotEmpty()) item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -175,7 +241,7 @@ private fun Screen(
         if (r.errors.isNotEmpty()) item { Card { r.errors.forEach { Text(it, style = body(13.sp, P.bad)) } } }
         item { Text("ПО ДОБАХ", style = mono(12.sp, FontWeight.Bold).copy(color = P.mute)) }
         items(r.days, key = { it.date.toString() }) { DayRow(it) }
-        item { Text("Прочитано ${r.readAt.atZone(java.time.ZoneId.systemDefault()).toLocalTime().format(HM)}. Дані з телефона нікуди не відправляються — це перевірка, що приходить.", style = body(12.sp, P.mute)) }
+        item { Text("Прочитано ${r.readAt.atZone(java.time.ZoneId.systemDefault()).toLocalTime().format(HM)}. Тут — те, що бачить телефон; на Хаті — те саме, плюс історія.", style = body(12.sp, P.mute)) }
     }
 }
 
@@ -194,6 +260,60 @@ private fun Permissions(s: UiState, onPermissions: () -> Unit) {
             style = body(14.sp, if (all) P.mute else P.fg),
         )
         if (!all) Btn("дати дозволи", onPermissions)
+    }
+}
+
+@Composable
+private fun HataCard(s: SyncUi, onPair: (String, String) -> Unit, onSync: () -> Unit) {
+    var manual by remember { mutableStateOf(false) }
+    var url by remember(s.url) { mutableStateOf(s.url) }
+    var key by remember { mutableStateOf("") }
+    Card {
+        Text("Хата", style = mono(14.sp, FontWeight.Bold))
+        if (s.configured) {
+            Stat("Адреса", s.url.removePrefix("https://").removePrefix("http://"))
+            Stat("Надіслано", when {
+                s.running -> s.progress ?: "надсилаю…"
+                s.lastOk == 0L -> "ще ні"
+                else -> "${ago(s.lastOk)} · діб: ${s.lastDays}"
+            }, if (s.running) P.acc else P.fg)
+            s.error?.let { if (!s.running) Text(it, style = body(13.sp, P.bad)) }
+            Text("Телефон сам надсилає нове раз на кілька годин, коли є інтернет.", style = body(12.sp, P.mute))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn(if (s.running) "надсилаю…" else "надіслати зараз", onSync)
+                Chip("змінити", false) { manual = !manual }
+            }
+        } else {
+            Text("Відкрий на телефоні панель Хати → «6 організм» → «Підключити телефон». Або впиши адресу й ключ із тієї сторінки.", style = body(14.sp))
+            s.error?.let { Text(it, style = body(13.sp, P.bad)) }
+            if (!manual) Chip("вписати вручну", false) { manual = true }
+        }
+        if (manual) {
+            Field("адреса, напр. https://hata.xxx.ts.net", url) { url = it }
+            Field("ключ", key) { key = it }
+            Btn("зберегти") { onPair(url, key); manual = false }
+        }
+    }
+}
+
+@Composable
+private fun Field(hint: String, v: String, on: (String) -> Unit) {
+    androidx.compose.foundation.text.BasicTextField(
+        v, on, singleLine = true,
+        textStyle = mono(14.sp),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(P.acc),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(P.bg).border(1.dp, P.line, RoundedCornerShape(8.dp)).padding(10.dp),
+        decorationBox = { inner -> Box { if (v.isEmpty()) Text(hint, style = mono(13.sp).copy(color = P.mute)); inner() } },
+    )
+}
+
+private fun ago(ms: Long): String {
+    val m = (System.currentTimeMillis() - ms) / 60000
+    return when {
+        m < 2 -> "щойно"
+        m < 60 -> "$m хв тому"
+        m < 24 * 60 -> "${m / 60} год тому"
+        else -> "${m / 1440} д тому"
     }
 }
 
