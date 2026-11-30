@@ -1015,6 +1015,10 @@ def keeper():
             if shutil.which('smartctl'):
                 disk_care(time.time())
             boost_care()
+            try:
+                static_follow()
+            except Exception as e:
+                print('gazda постійна адреса:', repr(e), flush=True)
             iface = wifi_iface()
             if iface and shutil.which('iw') and 'on' in run(['iw', 'dev', iface, 'get', 'power_save'], 10).stdout:
                 run(['iw', 'dev', iface, 'set', 'power_save', 'off'], 10)
@@ -1111,6 +1115,48 @@ def static_status():
     t = read(STATIC_NETPLAN, '')
     m = re.search(r'^    (\S+):\n(?:.*\n)*?      addresses: \[([\d.]+)/(\d+)\]', t, re.M)
     return {'iface': m.group(1), 'ip': m.group(2)} if m else {}
+
+
+STATIC_GONE = {}
+
+
+def static_follow():
+    """Кабельний адаптер замінили (новий хаб/док — нове ім'я enx<MAC>), а постійна адреса записана на старий:
+    переносимо її на новий, щойно старого ~40 с немає, а підключений кабельний адаптер рівно один."""
+    st = static_status()
+    if not st or os.path.exists('/sys/class/net/' + st['iface']):
+        STATIC_GONE.clear()
+        return
+    if STATIC_GONE.setdefault(st['iface'], time.time()) > time.time() - 40:
+        return
+    cands = []
+    for n in os.listdir('/sys/class/net'):
+        p = '/sys/class/net/' + n
+        if (n.startswith(('en', 'eth')) and os.path.exists(p + '/device') and not os.path.isdir(p + '/wireless')
+                and read(p + '/carrier', '0').strip() == '1'):
+            cands.append(n)
+    if len(cands) != 1:
+        return
+    old, new = st['iface'], cands[0]
+    with LOCK:
+        t = read(STATIC_NETPLAN, '')
+        t2 = t.replace('    %s:\n' % old, '    %s:\n' % new, 1)
+        if t2 == t:
+            return
+        fd = os.open(STATIC_NETPLAN + '.tmp', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w') as f:
+            f.write(t2)
+        os.replace(STATIC_NETPLAN + '.tmp', STATIC_NETPLAN)
+        run(['netplan', 'apply'], 90)
+    STATIC_GONE.clear()
+    msg = 'Кабельний адаптер змінився (%s → %s) — постійну адресу %s перенесено на новий' % (old, new, st['ip'])
+    print('gazda: ' + msg, flush=True)
+    if HEALTH is not None:
+        try:
+            import health
+            health.note_event('ip_change', 'net', 'acc', msg)
+        except Exception:
+            pass
 
 
 def do_static_ip(a):
