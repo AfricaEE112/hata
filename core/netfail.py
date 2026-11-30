@@ -29,7 +29,7 @@ OKS = 3
 EVERY = 20
 TARGETS = (('1.1.1.1', 443), ('8.8.8.8', 53))
 
-S = {'active': False, 'since': None, 'bad': 0, 'good': 0, 'cable': None, 'wifi': None, 'gw': None,
+S = {'switched': None, 'active': False, 'since': None, 'bad': 0, 'good': 0, 'cable': None, 'wifi': None, 'gw': None,
      'cableOk': None, 'wifiOk': None, 'checked': None, 'last': None}
 G = None
 
@@ -78,6 +78,36 @@ def probe(dev):
         finally:
             s.close()
     return False
+
+
+def diag(dev, gw):
+    """Чому кабель без інтернету: лінк, швидкість, чи відповідає роутер через кабель, що каже ядро про адаптер."""
+    carrier = (open('/sys/class/net/%s/carrier' % dev).read().strip() == '1') if os.path.exists('/sys/class/net/%s/carrier' % dev) else None
+    try:
+        speed = int(open('/sys/class/net/%s/speed' % dev).read())
+    except (OSError, ValueError):
+        speed = None
+    gw_ok = None
+    if gw:
+        try:
+            gw_ok = subprocess.run(['ping', '-c', '2', '-W', '1', '-I', dev, gw], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=8).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            pass
+    kern = ''
+    try:
+        out = subprocess.run(['journalctl', '-k', '--since', '-5min', '-o', 'cat', '-q', '--no-pager'], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, timeout=10).stdout
+        lines = [l for l in out.splitlines() if dev in l or 'r8152' in l or 'cdc_ncm' in l or 'ax88179' in l]
+        kern = lines[-1][:160] if lines else ''
+    except (OSError, subprocess.SubprocessError):
+        pass
+    bits = ['лінку немає' if carrier is False else 'лінк є' + (', %d Мбіт/с' % speed if speed and speed > 0 else '')]
+    if gw_ok is not None:
+        bits.append('роутер через кабель відповідає, а далі — ні' if gw_ok else 'роутер через кабель не відповідає')
+    if kern:
+        bits.append('ядро: ' + kern)
+    return '; '.join(bits), {'carrier': carrier, 'speed': speed, 'gwOk': gw_ok, 'kernel': kern}
 
 
 def dur(sec):
@@ -147,7 +177,7 @@ def back(now, why):
     if why:
         log(why)
         event('net_cable', 'acc', why, took)
-    S.update(active=False, since=None, good=0, bad=0)
+    S.update(active=False, since=None, good=0, bad=0, switched=now)
 
 
 def step(now):
@@ -180,16 +210,17 @@ def step(now):
                 log('Інтернету немає ні через кабель, ні через Wi-Fi — чекаю')
                 S['last'] = 'both'
             return
+        why, wd = diag(cable['dev'], cable.get('gateway'))
         loose_rp(cable['dev'])
         done, err = route_add(wifi)
         if not done:
             log('Не вдалося пустити інтернет через Wi-Fi: ' + err[-200:])
             return
-        S.update(active=True, since=now - EVERY * FAILS, good=0, last='wifi')
+        S.update(active=True, since=now - EVERY * FAILS, good=0, last='wifi', switched=now)
         name = ssid(wifi['dev'])
-        msg = 'Кабель без інтернету — інтернет тимчасово через Wi-Fi%s' % (' «%s»' % name if name else '')
+        msg = 'Кабель без інтернету (%s) — інтернет тимчасово через Wi-Fi%s' % (why, ' «%s»' % name if name else '')
         log(msg)
-        event('net_wifi', 'yel', msg, data={'cable': cable['dev'], 'wifi': wifi['dev'], 'ssid': name})
+        event('net_wifi', 'yel', msg, data=dict(wd, cable=cable['dev'], wifi=wifi['dev'], ssid=name))
         return
     # уже на Wi-Fi
     if wifi and not mine:                     # netplan apply / DHCP прибрали наш маршрут — повертаємо

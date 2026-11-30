@@ -232,6 +232,18 @@ class Store:
                 return r[0]['v']
         return None
 
+    def grew(self, key, a, b):
+        """На скільки виріс лічильник за [a, b), з урахуванням скидань у нуль (перезавантаження)."""
+        prev, d = self.value_at(key, a), 0
+        for r in self.rows(key, a, b):
+            v = r[4]
+            if v is None:
+                continue
+            if prev is not None:
+                d += v - prev if v >= prev else v
+            prev = v
+        return d
+
     def rows(self, key, a, b):
         """[(t, avg, min, max, last)] з найдетальнішого джерела, що покриває [a, b)."""
         now = time.time()
@@ -803,7 +815,12 @@ class Collector:
             off = now - self.state.pop('inet_down')
             self.s.event(now, 'inet_up', 'net', 'acc', 'Інтернет повернувся — не було %s' % dur_text(off), off)
         ip = route_ip()
-        if ip and self.state.get('ip') and ip != self.state['ip']:
+        try:                     # запасний інтернет перемкнув маршрут — адреса кабелю та сама, подія вже є
+            import netfail
+            switched = now - (netfail.S.get('switched') or 0) < 180 or netfail.S.get('active')
+        except Exception:
+            switched = False
+        if ip and self.state.get('ip') and ip != self.state['ip'] and not switched:
             self.s.event(now, 'ip_change', 'net', 'dim', 'Адреса в мережі змінилась: %s → %s' % (self.state['ip'], ip))
         if ip:
             self.state['ip'] = ip
@@ -924,15 +941,15 @@ class Collector:
         pend = self.state.setdefault('wake_pending', {})
         self.attribute_disks(now, foreign, cur, prev, pend, cg, cgp)
         for did, t in list(pend.items()):          # прокинувся, а хто — не впіймали (читання було коротким)
-            if now - t > 180:
-                self.wake_event(did, t, 'невідомо', None)
+            if now - t > 180:         # ніхто не читав і не писав: сам диск чи міст сказав, що вже не спить
+                self.wake_event(did, t, 'без звернень', None)
                 pend.pop(did)
 
     def wake_event(self, did, t, who, nbytes):
         names = (self.disk_meta.get(did) or {}).get('names') or [did]
         slept = (self.state.get('slept') or {}).pop(did, None)
         slept = t - slept if slept and t > slept else None
-        bits = [who] if who != 'невідомо' else []
+        bits = [who if who != 'без звернень' else 'без звернень до диска (прокинувся сам або так звітує міст)'] if who != 'невідомо' else []
         if nbytes:
             bits.append('%s %s' % ('прочитано' if who != 'система (скидання кешу на диск)' else 'записано', size_text(nbytes)))
         if slept:
@@ -1353,7 +1370,7 @@ def system_table(store, span, now=None):
     fans = {k: agg(k) for k in store.keys(a) if k.startswith('fan.')}
     out = {'cpu.temp': agg('cpu.temp'), 'cpu.load': agg('cpu.load'), 'cpu.w': agg('cpu.w'), 'cpu.freq': agg('cpu.freq'), 'mem.used': agg('mem.used'),
            'swap.used': agg('swap.used'), 'net.ping': agg('net.ping'), 'wifi.signal': agg('wifi.signal'), 'hotMin': hot_min,
-           'throttle': diff('cpu.throttle'), 'bat.health': diff('bat.health'), 'bat.cycles': diff('bat.cycles'), 'fans': fans,
+           'throttle': dict(diff('cpu.throttle'), d=store.grew('cpu.throttle', a, now + 1)), 'bat.health': diff('bat.health'), 'bat.cycles': diff('bat.cycles'), 'fans': fans,
            'outages': dict(cnt('ac_on')), 'inet': dict(cnt('inet_up')), 'boots': dict(cnt('boot')), 'crashes': dict(cnt('crash')),
            'usb': dict(cnt('usb_off', 'usb_err', 'usb_reset')), 'ioerr': dict(cnt('io_error', 'offline')), 'svcCrash': dict(cnt('svc_crash', 'svc_down')),
            'boost': dict(cnt('boost_off')), 'updates': dict(cnt('update')), 'backupOk': dict(cnt('backup_ok')), 'backupFail': dict(cnt('backup_fail')),
@@ -1438,9 +1455,9 @@ def summary(store, lim, now=None):
     hot = store.q('SELECT COUNT(*) AS n, MAX(v) AS m FROM samples WHERE key=? AND ts>=? AND v>=?', ('cpu.temp', now - 86400, lim['cpu_temp']))[0]
     if hot['n'] >= lim['cpu_hot_min']:
         add('yel', 'Процесор був гарячим (≥ %d °C) %d хв за добу, до %d °C.' % (lim['cpu_temp'], hot['n'], hot['m']), 'cpu')
-    th = store.value_at('cpu.throttle', now), store.value_at('cpu.throttle', now - 86400) or store.value_at('cpu.throttle', now - 86400, after=True)
-    if th[0] is not None and th[1] is not None and th[0] - th[1] > 100:
-        add('yel', 'Процесор скидав частоту від перегріву: %d разів за добу.' % (th[0] - th[1]), 'cpu')
+    th = store.grew('cpu.throttle', now - 86400, now + 1)
+    if th > 100:
+        add('yel', 'Процесор скидав частоту від перегріву: %d разів за добу.' % th, 'cpu')
     for f in [k for k in store.keys(now - 86400) if k.startswith('fan.')]:
         rows = store.rows(f, now - 3600, now + 1)
         t = store.rows('cpu.temp', now - 3600, now + 1)
