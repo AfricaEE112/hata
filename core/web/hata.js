@@ -570,7 +570,7 @@ function pinForm(iface, ip) {
       $('#pinErr').textContent = r.error; b.disabled = false; b.textContent = 'Закріпити'; return;
     }
     $('#pinBox').innerHTML = '';
-    toast(`Тепер Хата завжди за адресою ${want}`);
+    toast(r.warn ? `Адресу ${want} закріплено. ${r.warn}` : `Тепер Хата завжди за адресою ${want}`);
     if (location.hostname !== want && /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname)) setTimeout(() => location.href = `http://${want}/`, 1500);
     else netInfo();
   };

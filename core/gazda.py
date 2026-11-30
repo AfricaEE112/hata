@@ -1120,6 +1120,36 @@ def static_status():
 STATIC_GONE = {}
 
 
+def own_addr(ip, but=None):
+    """На якому з власних інтерфейсів (крім but) уже є ця адреса — або None."""
+    for i in ip_json('-4', 'addr', 'show'):
+        if i.get('ifname') != but and any(x.get('local') == ip for x in i.get('addr_info', [])):
+            return i.get('ifname')
+    return None
+
+
+def free_from_wifi(addr, plen, cable):
+    """Роутер видав Wi-Fi сервера ту саму адресу, яку ми закріплюємо за кабелем (так було 30.11: старий адаптер
+    зник разом з .200, і роутер віддав .200 Wi-Fi). Дві однакові адреси на двох інтерфейсах — роутер плутає, куди
+    слати. Знімаємо її з Wi-Fi й просимо в роутера нову: кабель уже відповідає на .200, і роутер зазвичай
+    її більше не пропонує. Повертає текст попередження, якщо Wi-Fi однаково лишився на цій адресі."""
+    wl = own_addr(addr, but=cable)
+    if not wl or not os.path.isdir('/sys/class/net/%s/wireless' % wl):
+        return ''
+    run(['ip', 'addr', 'del', '%s/%d' % (addr, plen), 'dev', wl], 10)
+    if shutil.which('networkctl'):
+        run(['networkctl', 'reconfigure', wl], 30)
+    for _ in range(20):
+        time.sleep(1)
+        if any(x.get('local') and x.get('local') != addr for i in ip_json('-4', 'addr', 'show', 'dev', wl) for x in i.get('addr_info', [])):
+            break
+    if own_addr(addr, but=cable) == wl:
+        mac = read('/sys/class/net/%s/address' % cable, '').strip()
+        return ('Wi-Fi сервера знову отримав %s від роутера. Закріпи цю адресу в роутері за кабелем (MAC %s) — '
+                'тоді Wi-Fi отримуватиме іншу.' % (addr, mac))
+    return ''
+
+
 def static_follow():
     """Кабельний адаптер замінили (новий хаб/док — нове ім'я enx<MAC>), а постійна адреса записана на старий:
     переносимо її на новий, щойно старого ~40 с немає, а підключений кабельний адаптер рівно один."""
@@ -1149,6 +1179,10 @@ def static_follow():
         os.replace(STATIC_NETPLAN + '.tmp', STATIC_NETPLAN)
         run(['netplan', 'apply'], 90)
     STATIC_GONE.clear()
+    m = re.search(r'addresses: \[[\d.]+/(\d+)\]', t2)
+    warn = free_from_wifi(st['ip'], int(m.group(1)) if m else 24, new)
+    if warn:
+        print('gazda: ' + warn, flush=True)
     msg = 'Кабельний адаптер змінився (%s → %s) — постійну адресу %s перенесено на новий' % (old, new, st['ip'])
     print('gazda: ' + msg, flush=True)
     if HEALTH is not None:
@@ -1189,7 +1223,8 @@ def do_static_ip(a):
         raise Fail('Незрозуміла адреса: %s' % want)
     if addr not in net or addr in (net.network_address, net.broadcast_address) or str(addr) == gw:
         raise Fail('Адреса має бути в домашній мережі %s і не збігатися з роутером' % net)
-    if str(addr) != cur['local']:
+    mine = own_addr(str(addr), but=iface)       # це не «інший пристрій», а сам сервер (наприклад, його Wi-Fi)
+    if str(addr) != cur['local'] and not mine:
         # зайнята? телефони часто не відповідають на ping, тож дивимось ще й таблицю сусідів (ARP)
         pong = run(['ping', '-c', '2', '-W', '1', str(addr)], 10).returncode == 0
         neigh = 'lladdr' in run(['ip', 'neigh', 'show', str(addr)], 5).stdout
@@ -1207,8 +1242,9 @@ def do_static_ip(a):
         r = run(['netplan', 'apply'], 90)
         ok = r.returncode == 0
         for _ in range(15):          # чи працює: роутер відповідає з нової адреси
-            if ok and run(['ping', '-c', '1', '-W', '1', '-I', str(addr), gw], 5).returncode == 0:
-                return {'static': static_status()}
+            if ok and run(['ping', '-c', '1', '-W', '1', '-I', iface, gw], 5).returncode == 0 and any(
+                    x.get('local') == str(addr) for i in ip_json('-4', 'addr', 'show', 'dev', iface) for x in i.get('addr_info', [])):
+                return {'static': static_status(), 'warn': free_from_wifi(str(addr), plen, iface) if mine else ''}
             time.sleep(1)
         os.remove(STATIC_NETPLAN)    # не вийшло — повертаємо як було, щоб не лишитись без мережі
         run(['netplan', 'apply'], 90)
