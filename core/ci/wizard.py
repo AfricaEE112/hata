@@ -212,6 +212,8 @@ with sync_playwright() as p:
                                  body: JSON.stringify({on})})).json()""", on)
     assert nfp(False).get('on') is False and nfp(True).get('on') is True
     assert ' metric 10 ' not in subprocess.run(['ip', 'route'], capture_output=True, text=True).stdout
+    assert open('/proc/sys/net/ipv4/conf/all/arp_filter').read().strip() == '1', 'gazda не ввімкнула arp_filter'
+    assert open('/proc/sys/net/ipv4/conf/all/arp_announce').read().strip() == '2'
     pg.click('details.schemes summary'); pg.click('.schemes button[data-scheme="папір"]'); shot('panel-paper')
     pg.click('details.schemes summary'); pg.click('.schemes button[data-scheme="чай"]')
     lp = b.new_context(viewport={'width': 1100, 'height': 800}).new_page()

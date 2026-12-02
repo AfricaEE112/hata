@@ -69,7 +69,8 @@ def probe(dev):
     for host, port in TARGETS:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            s.setsockopt(socket.SOL_SOCKET, getattr(socket, 'SO_BINDTODEVICE', 25), dev.encode() + b'\0')
+            if dev:          # None — звичайним маршрутом, як ходить увесь сервер
+                s.setsockopt(socket.SOL_SOCKET, getattr(socket, 'SO_BINDTODEVICE', 25), dev.encode() + b'\0')
             s.settimeout(4)
             s.connect((host, port))
             return True
@@ -199,6 +200,8 @@ def step(now):
         return
     ok = probe(cable['dev'])
     S.update(cableOk=ok, checked=now)
+    if not S['active'] and not ok and probe(None):
+        ok = True        # сервер загалом в інтернеті — перемикати нема чого (прив'язана перевірка буває хибною)
     if not S['active']:
         S['bad'] = 0 if ok else S['bad'] + 1
         if S['bad'] < FAILS:

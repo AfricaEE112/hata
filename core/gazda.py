@@ -793,7 +793,8 @@ def disk_care(now):
             DISK_IO[kname] = st = [io, now, False]
             smart_woke(dev)
         cache = SMART.get(dev) or {}
-        if not d['loop'] and now - cache.get('at', 0) > SMART_EVERY:
+        slept = cache.get('state') == 'standby' and cache.get('by') == 'hata'   # приспали ми й ніхто не звертався —
+        if not d['loop'] and not slept and now - cache.get('at', 0) > SMART_EVERY:  # не питаємо: деякі мости від цього будять диск
             got = smart_read(dev)
             # хто приспав: Хата (запам'ятали, коли приспала) чи сам диск або док — для ТО
             by = cache.get('by') if cache.get('state') == 'standby' and cache.get('by') else 'disk'
@@ -1150,6 +1151,21 @@ def free_from_wifi(addr, plen, cable):
     return ''
 
 
+ARP_SYSCTL = '/etc/sysctl.d/90-hata-arp.conf'
+ARP_CONF = '''# Хата (gazda): кабель і Wi-Fi в одній домашній мережі. Без цього сервер відповідає на ARP за адресу кабелю
+# ще й через Wi-Fi, роутер час від часу запам'ятовує не той MAC — і відповіді для кабелю приходять у Wi-Fi.
+net.ipv4.conf.all.arp_filter = 1
+net.ipv4.conf.all.arp_announce = 2
+'''
+
+
+def arp_tune():
+    if read(ARP_SYSCTL, '') != ARP_CONF:
+        with open(ARP_SYSCTL, 'w') as f:
+            f.write(ARP_CONF)
+    run(['sysctl', '-q', '-w', 'net.ipv4.conf.all.arp_filter=1', 'net.ipv4.conf.all.arp_announce=2'], 10)
+
+
 def static_follow():
     """Кабельний адаптер замінили (новий хаб/док — нове ім'я enx<MAC>), а постійна адреса записана на старий:
     переносимо її на новий, щойно старого ~40 с немає, а підключений кабельний адаптер рівно один."""
@@ -1458,6 +1474,10 @@ def serve():
     except Exception as e:
         print('gazda: правило udev:', repr(e), flush=True)
     threading.Thread(target=keeper, daemon=True).start()
+    try:
+        arp_tune()
+    except Exception as e:
+        print('gazda: ARP-налаштування:', repr(e), flush=True)
     try:
         import netfail                 # кабель без інтернету — тимчасово через Wi-Fi
         netfail.start(sys.modules[__name__])
