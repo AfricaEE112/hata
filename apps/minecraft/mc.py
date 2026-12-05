@@ -47,7 +47,8 @@ FABRIC = 'https://meta.fabricmc.net/v2/versions'
 MODRINTH = 'https://api.modrinth.com/v2/project/%s/version'
 MODS = [('lithium', 'Lithium'), ('ferrite-core', 'FerriteCore'),  # лише серверні — клієнтам нічого ставити:
         ('tree-harvester', 'Tree Harvester'),                      # дерево падає цілком від сокири
-        ('snow-under-trees', 'Snow Under Trees')]                  # сніг і під деревами (у зимовому світі — скрізь)
+        ('snow-under-trees', 'Snow Under Trees'),                  # сніг і під деревами (у зимовому світі — скрізь)
+        ('skinrestorer', 'Skin Restorer')]                         # скіни й без ліцензії: /skin set …
 AUTH = 'easyauth'           # без ліцензії: пароль на нік (/register, /login), інакше будь-хто зайде під чужим ніком
 NICK = re.compile(r'^[A-Za-z0-9_]{3,16}$')
 NOT_LAND = ('ocean', 'nether', 'soul_sand', 'crimson', 'warped', 'basalt', 'end', 'the_void')

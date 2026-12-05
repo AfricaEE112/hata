@@ -63,6 +63,7 @@ check('hata_ny увімкнено', 'file/hata_ny' in en)
 check('hata_winter увімкнено', 'file/hata_winter' in en)
 check('Fabric/моди', not st['mods'] or 'fabric' in text.lower(), ', '.join(st['mods']) or 'ваніль')
 check('Tree Harvester на сервері', any('Tree Harvester' in m for m in st['mods']), ', '.join(st['mods']))
+check('Skin Restorer на сервері', any('Skin Restorer' in m for m in st['mods']), ', '.join(st['mods']))
 print('файли модів:', sorted(os.listdir(os.path.join(mc.SRV, 'mods'))))
 
 r('forceload add -16 -16 16 16')

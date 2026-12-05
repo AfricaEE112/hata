@@ -129,7 +129,7 @@ function mcDraw() {
       <form class="mc-row" id="mcWlF" style="margin-top:0"><input class="mc-in" id="mcNick" placeholder="нік у Minecraft" aria-label="Нік у Minecraft" autocomplete="off" maxlength="16">
         <button class="btn primary">Додати</button></form>
       <div id="mcWl" style="margin-top:8px"></div>
-      <p class="note">★ — адмін: може /gamemode, /tp тощо.</p>
+      <p class="note">★ — адмін: може /gamemode, /tp тощо. Скін без ліцензії: у грі <b>/skin set</b> — ніком ліцензійного гравця або посиланням на картинку скіна.</p>
       <form class="mc-row" id="mcOpF"><input class="mc-in" id="mcOpNick" placeholder="нік адміна" aria-label="Нік нового адміна" autocomplete="off" maxlength="16">
         <button class="btn">Зробити адміном</button></form>
       <div id="mcOps"></div>
