@@ -1,0 +1,32 @@
+[Unit]
+Description=Hata: сервер Minecraft
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+User=hata-mc
+Group=hata-mc
+WorkingDirectory=/var/lib/hata-mc/server
+EnvironmentFile=/var/lib/hata-mc/env
+# Прапори G1 від Aikar — рівні паузи збирача сміття на невеликій пам'яті.
+ExecStart=/bin/sh -c 'exec "$JAVA" -Xms1G -Xmx"$XMX" -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 -jar "$JAR" nogui'
+SuccessExitStatus=0 143
+TimeoutStopSec=150
+Restart=on-failure
+RestartSec=15
+# Порт відкритий друзям в інтернеті — тримаємо сервер у пісочниці: пише лише у свою теку.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/hata-mc
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CPUWeight=80
+
+[Install]
+WantedBy=multi-user.target

@@ -38,6 +38,7 @@ UUID_RE = re.compile(r'^[A-Za-z0-9-]{4,64}$')
 LOCK = threading.Lock()
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 HEALTH = None          # сховище ТО (core/health.py), запускається в serve()
+MC = None              # сервер Minecraft (apps/minecraft/mc.py), запускається в serve()
 
 
 def run(cmd, timeout=60, check=False):
@@ -1505,7 +1506,14 @@ ACTIONS = {
     'share': do_share,
     'disk_health': do_disk_health,
     'health': do_health,
+    'mc': lambda a: mc_do(a),
 }
+
+
+def mc_do(a):
+    if not MC:
+        raise Fail('Модуль Minecraft не завантажився — глянь журнал gazda')
+    return MC.handle(a)
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -1583,7 +1591,14 @@ def serve():
         netfail.start(sys.modules[__name__])
     except Exception as e:
         print('gazda: запасний інтернет не запустився:', repr(e), flush=True)
-    global HEALTH
+    global HEALTH, MC
+    try:
+        sys.path.insert(0, os.path.join(SRC, 'apps', 'minecraft'))
+        import mc                      # сервер Minecraft: свята за годинником, копії світу
+        mc.start(sys.modules[__name__])
+        MC = mc
+    except Exception as e:
+        print('gazda: Minecraft не завантажився:', repr(e), flush=True)
     try:
         import health
         HEALTH = health.start(sys.modules[__name__])

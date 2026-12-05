@@ -64,7 +64,17 @@ check('ялинка: стовбур', 'passed' in r('execute if block 0 103 0 mi
 check('ялинка: подарунок', 'passed' in r('execute if block 2 100 1 minecraft:red_wool').lower())
 check('ялинка: кулька', 'passed' in r('execute if block 3 102 0 minecraft:pearlescent_froglight').lower())
 
+FN = os.path.join(mc.PACKS, 'hata_ny', 'data', 'hata', 'function')
+for line in open(os.path.join(FN, 'santa.mcfunction'), encoding='utf-8'):   # прямо — щоб побачити помилку, якщо є
+    if line.startswith('summon'):
+        r('execute positioned 8 100 8 run ' + line.strip())
+for line in open(os.path.join(FN, 'fireworks.mcfunction'), encoding='utf-8'):
+    r('execute positioned 0 140 0 run ' + line.strip())
+    break
+r('kill @e[type=minecraft:wandering_trader]')
+r('kill @e[type=minecraft:firework_rocket]')
 r('execute positioned 8 100 8 run function hata:santa')
+time.sleep(1)
 check('Миколай є', 'passed' in r('execute if entity @e[type=minecraft:wandering_trader,tag=hata.santa]').lower())
 o1 = r('data get entity @e[type=minecraft:wandering_trader,tag=hata.santa,limit=1] Offers.Recipes[0].sell.id')
 o7 = r('data get entity @e[type=minecraft:wandering_trader,tag=hata.santa,limit=1] Offers.Recipes[6].sell.id')
@@ -72,10 +82,12 @@ check('Миколай: пряники', 'cookie' in o1, o1)
 check('Миколай: 7 пропозицій (вугілля)', 'coal' in o7, o7)
 check('Миколай не зникає', 'passed' in r('execute if entity @e[type=minecraft:wandering_trader,tag=hata.santa,nbt={DespawnDelay:0}]').lower())
 r('execute positioned 8 100 8 run function hata:santa')
+time.sleep(1)
 cnt = r('execute if entity @e[type=minecraft:wandering_trader,tag=hata.santa]')
 check('Миколай один', re.search(r'count:?\s*1\b', cnt) is not None or cnt.strip().endswith('1'), cnt)
 
 r('execute positioned 0 120 0 run function hata:fireworks')
+time.sleep(0.5)
 fw = r('execute if entity @e[type=minecraft:firework_rocket]')
 check('феєрверк: 6 ракет', re.search(r'\b6\b', fw) is not None, fw)
 lo = r('loot spawn 0 101 -5 loot hata:gift')

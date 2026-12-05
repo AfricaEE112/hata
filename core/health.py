@@ -510,7 +510,7 @@ def proc_io():
 
 
 CG = '/sys/fs/cgroup'
-CG_NAMES = {'smbd': 'smbd (мережеві теки)', 'user.slice': 'термінал / SSH', 'init.scope': 'systemd'}
+CG_NAMES = {'hata-mc': 'Minecraft', 'smbd': 'smbd (мережеві теки)', 'user.slice': 'термінал / SSH', 'init.scope': 'systemd'}
 
 
 def io_accounting():
@@ -1039,7 +1039,7 @@ class Collector:
                 break
 
     def services(self, now, slow):
-        names = ['vidbox', 'hata', 'hata-screen', 'smbd', 'tailscaled']
+        names = ['vidbox', 'hata', 'hata-screen', 'smbd', 'tailscaled', 'hata-mc']
         try:
             out = subprocess.run(['systemctl', 'show', '-p', 'Id,ActiveState,NRestarts,ExecMainStartTimestampMonotonic,LoadState'] +
                                  [n + '.service' for n in names], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=20).stdout
@@ -1054,7 +1054,7 @@ class Collector:
             n = kv.get('Id', '').replace('.service', '')
             if not n or kv.get('LoadState') != 'loaded':
                 continue
-            if n in ('smbd', 'tailscaled') and kv.get('ActiveState') == 'inactive' and n not in svc:
+            if n in ('smbd', 'tailscaled', 'hata-mc') and kv.get('ActiveState') == 'inactive' and n not in svc:
                 continue        # не ввімкнено — не стежимо
             up = kv.get('ActiveState') == 'active'
             self.add(now, 'svc.%s' % n, 1 if up else 0, slow)

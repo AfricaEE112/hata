@@ -35,6 +35,7 @@ import health  # noqa: E402 — лише для демо (справжнє ТО 
 ORG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'apps', 'organism')
 sys.path.insert(0, ORG_DIR)
 import organism  # noqa: E402
+MC_WEB = os.path.join(os.path.dirname(ORG_DIR), 'minecraft', 'web')     # сторінка «майнкрафт» (керує gazda)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, 'web')
@@ -112,6 +113,52 @@ def gazda(req, timeout=900):
 DEMO_STATE = {'mounted': {}, 'ts': 'off', 'limit': 100}
 
 
+DEMO_MC = {'installed': False}
+
+
+def demo_mc(req):
+    """Імітація сервера Minecraft для перевірки сторінки (CI і HATA_DEMO)."""
+    op, m = req.get('op') or 'status', DEMO_MC
+    if op == 'versions':
+        return {'ok': True, 'latest': '26.4', 'versions': ['26.4', '26.3.2', '26.3', '26.2', '26.1.1']}
+    if op == 'install':
+        m.update(installed=True, active=True, version=req.get('version') or '26.4', mods=['Lithium 0.20', 'FerriteCore 8.1'],
+                 fabric='0.19.2', xmx=req.get('xmx') or '2G', winter=bool(req.get('winter', True)), winterBuilt=bool(req.get('winter', True)),
+                 ny=True, backupsOn=True, whitelist=[], ops=[], mem=1610612736,
+                 props={'motd': '§b❄ §fХата §b❄ §7з Новим роком!', 'difficulty': 'normal', 'max-players': '10',
+                        'view-distance': '8', 'pvp': 'true', 'gamemode': 'survival'},
+                 backups=[{'name': 'world-20261205-0500.tar.gz', 'size': 48 * 1024 ** 2, 'at': int(time.time()) - 3600}])
+    if op in ('start', 'stop', 'restart'):
+        m['active'] = op != 'stop'
+    if op == 'whitelist':
+        n = req.get('nick')
+        m['whitelist'] = [x for x in m['whitelist'] if x != n] + ([n] if req.get('on') else [])
+    if op == 'op':
+        n = req.get('nick')
+        m['ops'] = [x for x in m['ops'] if x != n] + ([n] if req.get('on') else [])
+    if op in ('ny', 'winter'):
+        m[op] = bool(req.get('on'))
+    if op == 'settings':
+        m['props'].update(req.get('props') or {})
+        if req.get('xmx'):
+            m['xmx'] = req['xmx']
+        if 'backups' in req:
+            m['backupsOn'] = bool(req['backups'])
+    if op in ('tree', 'santa', 'gift', 'snow', 'fireworks', 'say', 'cmd'):
+        return {'ok': True, 'msg': 'Executed (демо)'}
+    if op == 'upnp':
+        return {'ok': True, 'wan': '100.72.14.3', 'cgnat': True}
+    if op == 'check':
+        return {'ok': True, 'ip': '93.170.1.2', 'online': False}
+    out = {'ok': True, 'port': 25565, 'lan': '192.168.3.200', 'job': {'state': 'done' if m['installed'] else 'idle', 'step': '', 'error': ''}}
+    out.update(m)
+    if m['installed']:
+        out['players'] = {'online': 1, 'max': 10, 'names': ['Katamaran']} if m.get('active') else None
+        out['log'] = ['[12:00:01] [Server thread/INFO]: Done (8.214s)! For help, type "help"',
+                      '[12:03:44] [Server thread/INFO]: Katamaran joined the game'] if m.get('active') else []
+    return out
+
+
 def demo_gazda(req):
     """Імітація gazda для перевірки інтерфейсу без root і без справжніх дисків."""
     d, G = req.get('do'), 1024 ** 3
@@ -131,6 +178,8 @@ def demo_gazda(req):
         os.makedirs(os.path.join(DEMO_ROOT, req['name'], 'Фільми'), exist_ok=True)
         os.makedirs(os.path.join(DEMO_ROOT, req['name'], 'Аніме'), exist_ok=True)
         return {'ok': True, 'path': '/srv/disks/' + req['name']}
+    if d == 'mc':
+        return demo_mc(req)
     if d == 'share':
         if req.get('op') == 'enable':
             time.sleep(2)
@@ -706,6 +755,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             path = '/index.html'
         if path.startswith('/organism/'):
             base, rel = os.path.join(ORG_DIR, 'web'), path[len('/organism/'):]
+        elif path.startswith('/mc/'):
+            base, rel = MC_WEB, path[len('/mc/'):]
         elif path.startswith('/fonts/'):
             base, rel = FONTS, path[len('/fonts/'):]
         else:
@@ -798,6 +849,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.download(qs.get('path', [''])[0])
         if p == '/api/share':
             return self.json(gazda({'do': 'share', 'op': 'status'}, 30))
+        if p == '/api/mc':
+            op = (qs.get('op') or ['status'])[0]
+            return self.json(gazda({'do': 'mc', 'op': op if op in ('status', 'versions') else 'status'}, 60))
         if p == '/api/disks/health':
             return self.json(gazda({'do': 'disk_health', 'op': 'status'}, 60))
         if p == '/api/backup':
@@ -1057,6 +1111,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 vidbox_rescan()
                 return self.json({'ok': True})
             return self.json({'ok': False, 'error': 'Невідома дія'})
+        if p == '/api/mc':
+            op = str(d.get('op') or '')
+            if op in ('status', 'versions') or not re.match(r'^[a-z]{2,12}$', op):
+                return self.json({'ok': False, 'error': 'Невідома дія'})
+            return self.json(gazda(dict(d, do='mc'), 900 if op in ('backup', 'upnp', 'winter', 'restart', 'stop', 'settings') else 120))
         if p == '/api/share':
             if d.get('op') == 'enable':
                 pw = str(d.get('password') or '')
