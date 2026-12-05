@@ -1442,13 +1442,14 @@ function sleepNote(d) {
   const own = d.tuned === false ? ' Диск не прийняв команду вимкнути власний таймер — тримаю лише читанням.' : '';
   if (d.sleep < 0) return `${now} Хата не втручається: диск чи док засинають за своїм таймером (деякі доки — вже за 2–3 хв).`;
   if (d.sleep === 0) return `Тримаю розкрученим: власний таймер диска вимкнено, і раз на хвилину читаю 4 КБ, щоб док не приспав.${own} Відео стартує без затримки; ціна — кілька ват, тепло й шум.`;
+  if (d.sleep_ignored) return `${now} До ${minsText(d.sleep)} без роботи не дам заснути, далі відпускаю диск. Приспати сама не можу: міст доку відповідає «ок» на команду сну, але не передає її диску, — засне за власним таймером доку, якщо ніщо не звертатиметься.${own}`;
   return `${now} До ${minsText(d.sleep)} без роботи не дам заснути ні диску, ні доку, далі приспить Хата.${own} Часте засинання–прокидання теж зношує — 20–30 хв зазвичай оптимально.`;
 }
 
 function diskCard(d, choices) {
   const s = d.smart || {}, [lvl, text, more] = diskVerdict(d);
   const kind = (d.rot ? 'HDD' : d.loop ? 'файл-диск' : 'SSD') + (d.usb ? ' · USB' : d.system ? ' · внутрішній' : '');
-  const state = d.loop ? '' : s.state === 'standby' ? '<span class="okdot off"></span>спить' : s.state === 'active' ? '<span class="okdot"></span>працює' : '';
+  const state = d.loop ? '' : s.state === 'standby' && s.check_at ? '<span class="okdot off"></span>засинає?' : s.state === 'standby' ? '<span class="okdot off"></span>спить' : s.state === 'active' ? '<span class="okdot"></span>працює' : '';
   const t = s.temp;
   const rows = [
     ['робота', hoursText(s.hours)], ['увімкнень', s.cycles != null ? s.cycles.toLocaleString('uk-UA') : null],
