@@ -15,6 +15,7 @@ import io
 import json
 import os
 import shutil
+import ssl
 import struct
 import sys
 import threading
@@ -23,7 +24,7 @@ import traceback
 import urllib.parse
 import urllib.request
 
-VERSION = 2
+VERSION = 3
 EXE_URL = 'https://github.com/AfricaEE112/hata/releases/download/mc-installer/HataMinecraft.exe'
 PACK_URLS = ['https://raw.githubusercontent.com/AfricaEE112/hata/main/apps/minecraft/pack.json',
              'https://cdn.jsdelivr.net/gh/AfricaEE112/hata@main/apps/minecraft/pack.json']
@@ -43,16 +44,49 @@ LOG = print
 
 # ───────────────────────── мережа ─────────────────────────
 
+def _contexts():
+    """Перевірка сертифікатів так, як це робить сама Windows (truststore): бачить корені, які Windows довантажує
+    лише на вимогу, і корені антивірусів, що перевіряють HTTPS. Python сам їх не бачить → «CERTIFICATE_VERIFY_FAILED».
+    Запасні варіанти: сховище Windows + certifi, потім лише certifi."""
+    out = []
+    try:
+        import truststore
+        out.append(truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+    except Exception:
+        pass
+    try:
+        import certifi
+        c = ssl.create_default_context()
+        c.load_verify_locations(certifi.where())
+        out.append(c)
+        out.append(ssl.create_default_context(cafile=certifi.where()))
+    except Exception:
+        out.append(ssl.create_default_context())
+    return out
+
+
+CTX = _contexts()
+
+
 def http(url, timeout=60):
     req = urllib.request.Request(url, headers={'User-Agent': UA})
     last = None
     for attempt in range(3):
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read()
-        except Exception as e:
-            last = e
-            time.sleep(1 + attempt * 2)
+        for ctx in list(CTX):
+            try:
+                with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+                    if ctx is not CTX[0]:          # цей спрацював — далі починаємо з нього
+                        CTX.remove(ctx)
+                        CTX.insert(0, ctx)
+                    return r.read()
+            except Exception as e:
+                last = e
+                if 'CERTIFICATE' not in str(e):
+                    break
+        time.sleep(1 + attempt * 2)
+    if 'CERTIFICATE' in str(last):
+        raise RuntimeError('Windows не довіряє сертифікату сайту (%s). Часто це антивірус, що перевіряє HTTPS, '
+                           'або неправильні дата й час на ПК.' % url.split('/')[2])
     raise last
 
 

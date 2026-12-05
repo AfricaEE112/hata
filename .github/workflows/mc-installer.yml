@@ -24,6 +24,7 @@ jobs:
       - name: Збірка з pack.json цього коміту
         shell: bash
         run: |
+          pip install truststore certifi
           python apps/minecraft/installer/hata_mc.py --cli --dot "$RUNNER_TEMP/mc" --pack apps/minecraft/pack.json
           python apps/minecraft/installer/ci_check.py "$RUNNER_TEMP/mc"
           echo "--- вдруге (нічого не качає) ---"
@@ -31,9 +32,9 @@ jobs:
       - name: .exe
         shell: bash
         run: |
-          pip install pyinstaller==6.*
+          pip install pyinstaller==6.* truststore certifi
           cd apps/minecraft/installer
-          pyinstaller --onefile --windowed --name HataMinecraft hata_mc.py
+          pyinstaller --onefile --windowed --name HataMinecraft --hidden-import truststore --collect-data certifi hata_mc.py
           ls -la dist
       - name: .exe працює (тихий режим)
         shell: bash
