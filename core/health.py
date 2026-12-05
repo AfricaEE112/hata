@@ -176,6 +176,14 @@ class Store:
             self.evbuf.append((int(ts), kind, subj or '', lvl, text, int(dur) if dur is not None else None,
                                json.dumps(data, ensure_ascii=False) if data else None))
 
+    def forget_disk(self, did):
+        """Прибрати історію «диска», який насправді був кількома дисками під одним серійником мосту."""
+        with LOCK:
+            for t in ('samples', 'hourly', 'daily'):
+                self.con.execute('DELETE FROM %s WHERE key LIKE ?' % t, ('disk.%s.%%' % did,))
+            self.con.execute('DELETE FROM events WHERE subj=?', (did,))
+            self.con.commit()
+
     def touched(self, ts, disk, who, nbytes):
         with LOCK:
             self.touchbuf.append((int(ts), disk, who, int(nbytes)))
@@ -860,6 +868,16 @@ class Collector:
         for d in disks:
             if d.get('loop'):
                 continue
+            if d.get('bridge_serial'):           # раніше ці диски злипались в один під серійником мосту — ту історію прибираємо
+                old = re.sub(r'[^A-Za-z0-9]', '', d['bridge_serial'])[-14:]
+                if old and old in self.disk_meta:
+                    self.disk_meta.pop(old, None)
+                    for k in ('awake', 'smart', 'spun'):
+                        if isinstance(self.state.get(k), dict):
+                            self.state[k].pop(old, None)
+                    self.s.forget_disk(old)
+                    self.s.event(now, 'note', 'disks', 'acc', 'Диски в доці мали однаковий серійник від мосту — тепер ТО розрізняє їх '
+                                 'за справжніми серійниками. Змішані дані (помилки, температура, паркування) прибрано.')
             did = re.sub(r'[^A-Za-z0-9]', '', d['serial'] or '')[-14:] or d['kname']
             names = [n for n in d['names']]
             knames[d['kname']] = ' · '.join(names)
