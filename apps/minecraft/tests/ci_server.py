@@ -24,23 +24,32 @@ print('версія', st['version'], 'java', st['java_major'], 'моди', st['m
 check('зимовий світ зібрано', (st.get('winter_biomes') or 0) > 20, str(st.get('winter_biomes')))
 mc.props_write({'level-seed': '12345', 'white-list': 'false'})
 
-log = open(os.path.join(mc.ROOT, 'console.log'), 'w')
-p = subprocess.Popen([st['java'], '-Xms1G', '-Xmx2G', '-jar', st['jar'], 'nogui'], cwd=mc.SRV, stdout=log,
-                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 latest = os.path.join(mc.SRV, 'logs', 'latest.log')
-t0 = time.time()
-while time.time() - t0 < 900:
-    if p.poll() is not None:
-        break
-    if os.path.exists(latest) and 'Done (' in open(latest, errors='replace').read():
-        break
-    time.sleep(2)
-text = open(latest, errors='replace').read() if os.path.exists(latest) else ''
-check('сервер стартував', 'Done (' in text, '%.0f с' % (time.time() - t0))
-if 'Done (' not in text:
-    print(open(os.path.join(mc.ROOT, 'console.log'), errors='replace').read()[-5000:])
-    sys.exit(1)
-time.sleep(3)
+
+
+def boot(jar):
+    log = open(os.path.join(mc.ROOT, 'console.log'), 'w')
+    if os.path.exists(latest):
+        os.remove(latest)
+    proc = subprocess.Popen([st['java'], '-Xms1G', '-Xmx2G', '-jar', jar, 'nogui'], cwd=mc.SRV, stdout=log,
+                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    t0 = time.time()
+    while time.time() - t0 < 900:
+        if proc.poll() is not None:
+            break
+        if os.path.exists(latest) and 'Done (' in open(latest, errors='replace').read():
+            break
+        time.sleep(2)
+    txt = open(latest, errors='replace').read() if os.path.exists(latest) else ''
+    check('сервер стартував', 'Done (' in txt, '%.0f с' % (time.time() - t0))
+    if 'Done (' not in txt:
+        print(open(os.path.join(mc.ROOT, 'console.log'), errors='replace').read()[-5000:])
+        sys.exit(1)
+    time.sleep(3)
+    return proc, txt
+
+
+p, text = boot(st['jar'])
 
 
 def r(c):
@@ -119,5 +128,44 @@ except Exception:
     pass
 p.wait(120)
 check('сервер зупинився', p.returncode is not None)
+
+# ── без ліцензії: перенесення гравця на offline-UUID, захист паролем (EasyAuth), білий список ──
+import json  # noqa: E402
+check('offline UUID як у Java', mc.offline_uuid('Notch') == 'b50ad385-829d-3141-a216-7e7d7539ba7f')
+fake = '0f0e0d0c-0b0a-4909-8807-060504030201'
+os.makedirs(os.path.join(mc.WORLD, 'playerdata'), exist_ok=True)
+open(os.path.join(mc.WORLD, 'playerdata', fake + '.dat'), 'wb').write(b'test')
+json.dump([{'uuid': fake, 'name': 'Tester'}], open(os.path.join(mc.SRV, 'whitelist.json'), 'w'))
+msg, moved = mc.set_offline(True)
+print('set_offline:', msg or 'ok', 'перенесено файлів', moved)
+off = mc.offline_uuid('Tester')
+check('гравця перенесено на offline-UUID', os.path.exists(os.path.join(mc.WORLD, 'playerdata', off + '.dat')))
+check('whitelist з новим UUID', json.load(open(os.path.join(mc.SRV, 'whitelist.json')))[0]['uuid'] == off)
+check('online-mode=false', mc.props_read().get('online-mode') == 'false')
+st2 = mc.state()
+print('захист паролем:', st2.get('auth_mods'))
+check('EasyAuth встановлено (або чесне попередження)', bool(st2.get('auth_mods')) or bool(msg))
+p, text = boot(st2['jar'])
+if st2.get('auth_mods'):
+    check('EasyAuth завантажився', 'easyauth' in text.lower(), '')
+wa = r('whitelist add NoLicense_Guy')
+check('білий список: гравець без ліцензії', 'Added' in wa or 'added' in wa.lower(), wa)
+mc.set_whitelist(False)
+check('білий список вимкнено', mc.props_read().get('white-list') == 'false')
+time.sleep(2)
+text = open(latest, errors='replace').read()
+bad = [l for l in text.splitlines() if re.search(r'(ERROR|FATAL)', l) and not re.search(r'Ambiguity between arguments', l)]
+for l in bad[:30]:
+    print('   журнал:', l)
+check('журнал без помилок після перемикання', not bad, '%d рядків' % len(bad))
+try:
+    mc.rcon('stop', timeout=10)
+except Exception:
+    pass
+p.wait(120)
+msg, moved = mc.set_offline(False)
+check('назад на ліцензію: UUID повернуто', json.load(open(os.path.join(mc.SRV, 'whitelist.json')))[0]['uuid'] in (fake, mc.offline_uuid('NoLicense_Guy')) and
+      any(x['uuid'] == fake for x in json.load(open(os.path.join(mc.SRV, 'whitelist.json')))))
+check('моди пароля прибрано', not mc.state().get('auth_mods'))
 print('\nПІДСУМОК:', 'усе добре' if not FAILS else 'не пройшло: ' + ', '.join(FAILS))
 sys.exit(1 if FAILS else 0)

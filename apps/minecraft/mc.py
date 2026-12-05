@@ -20,6 +20,7 @@ import socket
 import struct
 import subprocess
 import tarfile
+import uuid
 import threading
 import time
 import urllib.error
@@ -45,6 +46,7 @@ MANIFEST = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
 FABRIC = 'https://meta.fabricmc.net/v2/versions'
 MODRINTH = 'https://api.modrinth.com/v2/project/%s/version'
 MODS = [('lithium', 'Lithium'), ('ferrite-core', 'FerriteCore')]     # лише серверні: швидше й менше пам'яті, гра та сама
+AUTH = 'easyauth'           # без ліцензії: пароль на нік (/register, /login), інакше будь-хто зайде під чужим ніком
 NICK = re.compile(r'^[A-Za-z0-9_]{3,16}$')
 NOT_LAND = ('ocean', 'nether', 'soul_sand', 'crimson', 'warped', 'basalt', 'end', 'the_void')
 KEEP_BK = 7
@@ -231,6 +233,132 @@ def build_winter(java, jar, fmt):
     return n
 
 
+def modrinth(slug, version):
+    """Остання реліз-версія мода під цю версію гри (Fabric) або None."""
+    q = '?game_versions=%s&loaders=%s' % (urllib.request.quote(json.dumps([version])), urllib.request.quote(json.dumps(['fabric'])))
+    vs = [v for v in get_json(MODRINTH % slug + q) if v.get('version_type') == 'release']
+    return vs[0] if vs else None
+
+
+def mod_file(v):
+    return next((x for x in v['files'] if x.get('primary')), v['files'][0])
+
+
+def install_auth(version):
+    """EasyAuth і його обов'язкові залежності. Повертає назви файлів (щоб прибрати, коли ліцензія знову обов'язкова)."""
+    out, seen, queue = [], set(), [AUTH]
+    while queue:
+        slug = queue.pop(0)
+        if slug in seen:
+            continue
+        seen.add(slug)
+        v = modrinth(slug, version)
+        if not v:
+            if slug == AUTH:
+                return None
+            _fail('Для захисту паролем бракує %s під Minecraft %s' % (slug, version))
+        f = mod_file(v)
+        download(f['url'], os.path.join(SRV, 'mods', f['filename']), sha512=(f.get('hashes') or {}).get('sha512'))
+        out.append(f['filename'])
+        queue += [d['project_id'] for d in v.get('dependencies') or [] if d.get('dependency_type') == 'required' and d.get('project_id')]
+    return out
+
+
+def remove_auth(st):
+    for f in st.pop('auth_mods', None) or []:
+        try:
+            os.remove(os.path.join(SRV, 'mods', f))
+        except OSError:
+            pass
+
+
+def offline_uuid(name):
+    """UUID гравця без ліцензії — як у Java: nameUUIDFromBytes("OfflinePlayer:" + нік)."""
+    h = bytearray(hashlib.md5(('OfflinePlayer:' + name).encode('utf-8')).digest())
+    h[6] = h[6] & 0x0f | 0x30
+    h[8] = h[8] & 0x3f | 0x80
+    return str(uuid.UUID(bytes=bytes(h)))
+
+
+def name_uuids():
+    out = {}
+    for fn in ('usercache.json', 'whitelist.json', 'ops.json'):
+        try:
+            for x in json.load(open(os.path.join(SRV, fn))):
+                if x.get('name') and x.get('uuid'):
+                    out.setdefault(x['name'], x['uuid'])
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def migrate_players(to_offline, st):
+    """Перемикання ліцензії міняє UUID гравців → без перенесення в них «зникли» б речі, досягнення й місце.
+    Копіюємо файли гравця на новий UUID (новіший виграє), а в whitelist/ops — нові UUID."""
+    known = st.setdefault('online_uuids', {})
+    cur = name_uuids()
+    if to_offline:
+        known.update({n: u for n, u in cur.items() if u != offline_uuid(n)})
+    pairs = []
+    for n in set(cur) | set(known):
+        on, off = known.get(n), offline_uuid(n)
+        if on:
+            pairs.append((n, on, off) if to_offline else (n, off, on))
+    moved = 0
+    for n, src, dst in pairs:
+        if src == dst:
+            continue
+        for f in glob.glob(os.path.join(WORLD, '**', src + '*'), recursive=True):
+            target = f.replace(src, dst)
+            if not os.path.exists(target) or os.path.getmtime(f) > os.path.getmtime(target):
+                shutil.copy2(f, target)
+                moved += 1
+    m = {src: dst for _, src, dst in pairs}
+    for fn in ('whitelist.json', 'ops.json'):
+        path = os.path.join(SRV, fn)
+        try:
+            data = json.load(open(path))
+        except (OSError, ValueError):
+            continue
+        for x in data:
+            x['uuid'] = m.get(x.get('uuid'), x.get('uuid'))
+        with open(path, 'w') as fh:
+            json.dump(data, fh, indent=2)
+    save(st)
+    return moved
+
+
+def set_offline(on):
+    st = state()
+    fabric = os.path.basename(st.get('jar') or '') == 'fabric-server-launch.jar'
+    was = active()
+    stop_quiet()
+    msg = ''
+    if on:
+        files = install_auth(st['version']) if fabric else None
+        if files:
+            st['auth_mods'] = files
+        else:
+            msg = 'Захисту паролем під цю версію поки немає — будь-хто може зайти під чужим ніком. Тримай білий список увімкненим і не роздавай адмінку.'
+    else:
+        remove_auth(st)
+    st['offline'] = bool(on)
+    moved = migrate_players(on, st)
+    props_write({'online-mode': 'false' if on else 'true'})
+    save(st)
+    chown()
+    if was:
+        run(['systemctl', 'start', UNIT], 120)
+    return msg, moved
+
+
+def set_whitelist(on):
+    if active():
+        rcon('whitelist %s' % ('on' if on else 'off'))
+    props_write({'white-list': 'true' if on else 'false', 'enforce-whitelist': 'true' if on else 'false'})
+    chown()
+
+
 # ───────────────────────── налаштування ─────────────────────────
 
 PROPS = {
@@ -356,8 +484,15 @@ def prepare(version=None, winter=True, xmx=None):
     except Exception as e:           # Fabric — лише прискорення; без нього сервер однаково працює
         step('Fabric не вдався (%s) — буде чиста ваніль' % str(e)[:120])
         launch, mods = jar, []
+    if launch != jar and st.get('offline'):
+        try:
+            st['auth_mods'] = install_auth(version) or []
+        except Exception as e:
+            step('Захист паролем не встановився (%s)' % str(e)[:120])
+            st['auth_mods'] = []
     if launch == jar:
         st.pop('fabric', None)
+        st['auth_mods'] = []
         for f in ('fabric-server-launch.jar',):
             if os.path.exists(os.path.join(SRV, f)):
                 os.remove(os.path.join(SRV, f))
@@ -819,7 +954,9 @@ def status(full=True):
                 'winterBuilt': os.path.isdir(os.path.join(PACKS, 'hata_winter')) or os.path.isdir(os.path.join(OFF, 'hata_winter')),
                 'ny': not os.path.isdir(os.path.join(OFF, 'hata_ny')), 'backupsOn': st.get('backups', True),
                 'props': dict({k: p.get(k, '') for k in EDITABLE}, motd=re.sub('\u00a7.', '', p.get('motd', ''))), 'mem': mem_used(),
-                'whitelist': read_list('whitelist.json'), 'ops': read_list('ops.json')})
+                'whitelist': read_list('whitelist.json'), 'ops': read_list('ops.json'),
+                'whitelistOn': p.get('white-list', 'true') == 'true', 'offline': p.get('online-mode') == 'false',
+                'auth': bool(st.get('auth_mods')), 'fabricOn': os.path.basename(st.get('jar') or '') == 'fabric-server-launch.jar'})
     if full:
         out['players'] = players() if on else None
         out['backups'] = backups()
@@ -848,8 +985,14 @@ def handle(a):
         n, on = nick(a), bool(a.get('on'))
         r = rcon('whitelist %s %s' % ('add' if on else 'remove', n))[0]
         if on and 'does not exist' in r:
-            _fail('Такого гравця немає в Minecraft (перевір нік; потрібен ліцензійний акаунт)')
+            _fail('Такого гравця немає в Minecraft (перевір нік). Для гравців без ліцензії спершу увімкни «пускати без ліцензії»')
         return dict(status(False), msg=r)
+    if op == 'wlmode':
+        set_whitelist(bool(a.get('on')))
+        return status(False)
+    if op == 'offline':
+        msg, moved = set_offline(bool(a.get('on')))
+        return dict(status(False), msg=msg, moved=moved)
     if op == 'op':
         n = nick(a)
         r = rcon('%s %s' % ('op' if a.get('on') else 'deop', n))[0]

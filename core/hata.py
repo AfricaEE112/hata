@@ -124,7 +124,7 @@ def demo_mc(req):
     if op == 'install':
         m.update(installed=True, active=True, version=req.get('version') or '26.4', mods=['Lithium 0.20', 'FerriteCore 8.1'],
                  fabric='0.19.2', xmx=req.get('xmx') or '2G', winter=bool(req.get('winter', True)), winterBuilt=bool(req.get('winter', True)),
-                 ny=True, backupsOn=True, whitelist=[], ops=[], mem=1610612736,
+                 ny=True, backupsOn=True, whitelist=[], ops=[], mem=1610612736, whitelistOn=True, offline=False, auth=False, fabricOn=True,
                  props={'motd': '§b❄ §fХата §b❄ §7з Новим роком!', 'difficulty': 'normal', 'max-players': '10',
                         'view-distance': '8', 'pvp': 'true', 'gamemode': 'survival'},
                  backups=[{'name': 'world-20261205-0500.tar.gz', 'size': 48 * 1024 ** 2, 'at': int(time.time()) - 3600}])
@@ -138,6 +138,10 @@ def demo_mc(req):
         m['ops'] = [x for x in m['ops'] if x != n] + ([n] if req.get('on') else [])
     if op in ('ny', 'winter'):
         m[op] = bool(req.get('on'))
+    if op == 'wlmode':
+        m['whitelistOn'] = bool(req.get('on'))
+    if op == 'offline':
+        m.update(offline=bool(req.get('on')), auth=bool(req.get('on')))
     if op == 'settings':
         m['props'].update(req.get('props') or {})
         if req.get('xmx'):
@@ -1128,7 +1132,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             op = str(d.get('op') or '')
             if op in ('status', 'versions') or not re.match(r'^[a-z]{2,12}$', op):
                 return self.json({'ok': False, 'error': 'Невідома дія'})
-            return self.json(gazda(dict(d, do='mc'), 900 if op in ('backup', 'upnp', 'winter', 'restart', 'stop', 'settings') else 120))
+            return self.json(gazda(dict(d, do='mc'), 900 if op in ('backup', 'upnp', 'winter', 'restart', 'stop', 'settings', 'offline') else 120))
         if p == '/api/share':
             if d.get('op') == 'enable':
                 pw = str(d.get('password') or '')

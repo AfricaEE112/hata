@@ -122,7 +122,8 @@ function mcDraw() {
       <form class="mc-row" id="mcWlF" style="margin-top:0"><input class="mc-in" id="mcNick" placeholder="нік у Minecraft" aria-label="Нік у Minecraft" autocomplete="off" maxlength="16">
         <button class="btn primary">Додати</button></form>
       <div id="mcWl" style="margin-top:8px"></div>
-      <p class="note">Сервер пускає лише цих гравців (потрібна ліцензійна гра). ★ — адмін: може /gamemode, /tp тощо.</p>`, {id: 'mcPlayers'}) +
+      <p class="note">★ — адмін: може /gamemode, /tp тощо.</p>
+      <div id="mcModes"></div>`, {id: 'mcPlayers'}) +
     win('свята', `
       <label class="mc-chk" style="margin-top:0"><input type="checkbox" id="mcNy" ${s.ny ? 'checked' : ''}><span>Новорічне
         <small>Щоденний подарунок (/trigger podarunok, оновлюється опівночі), відлік 10…1 і феєрверк о 00:00 1 січня. Ялинку й Миколая ставиш кнопками біля гравця вгорі.</small></span></label>
@@ -172,6 +173,13 @@ function mcLive() {
       <button class="btn ghost" data-mcop="${esc(n)}" data-on="${(s.ops || []).includes(n) ? '' : '1'}">${(s.ops || []).includes(n) ? 'Зняти адміна' : 'Зробити адміном'}</button>
       <button class="btn ghost" data-mcwl="${esc(n)}" aria-label="Прибрати ${esc(n)}">Прибрати</button></div>`).join('')
     : '<p class="note" style="margin:0">Список порожній — додай свій нік і ніки друзів.</p>';
+  if ($('#mcModes')) $('#mcModes').innerHTML = `
+    <label class="mc-chk"><input type="checkbox" id="mcWlOn" ${s.whitelistOn ? 'checked' : ''}><span>Лише гравці зі списку
+      <small>${s.whitelistOn ? 'Інших сервер не пускає.' : '<span style="color:var(--yel)">Вимкнено — зайде будь-хто, хто знає адресу.</span>'}</small></span></label>
+    <label class="mc-chk"><input type="checkbox" id="mcOff" ${s.offline ? 'checked' : ''}><span>Пускати без ліцензії
+      <small>${!s.offline ? 'Зараз заходять лише з ліцензійною грою (TLauncher тощо — ні).'
+        : s.auth ? 'Увімкнено. Кожен при першому вході задає пароль: <b>/register пароль пароль</b>, далі — <b>/login пароль</b>. Так ніхто не зайде під чужим ніком.'
+        : '<span style="color:var(--yel)">Увімкнено без захисту паролем — будь-хто може зайти під чужим ніком, зокрема адміна. Тримай список гравців увімкненим.</span>'}</small></span></label>`;
   const bk = s.backups || [];
   if ($('#mcBk')) $('#mcBk').innerHTML = (bk.length ? bk.map(b => `<div class="row"><div class="l"><b>${esc(b.name.replace(/^world-|\.tar\.gz$/g, ''))}</b><small>${mcBytes(b.size)} · ${esc(mcAgo(b.at))}</small></div></div>`).join('')
       : '<p class="note" style="margin:0">Копій ще немає.</p>') +
@@ -219,6 +227,19 @@ function mcBindLive() {
     if (confirm(`Прибрати ${b.dataset.mcwl} зі списку гравців?`)) mcAct({op: 'whitelist', nick: b.dataset.mcwl, on: false}, 'Прибрано', b);
   });
   $$('#mcBody [data-mcop]').forEach(b => b.onclick = () => mcAct({op: 'op', nick: b.dataset.mcop, on: !!b.dataset.on}, b.dataset.on ? 'Тепер адмін' : 'Більше не адмін', b));
+  const wlOn = $('#mcWlOn');
+  if (wlOn) wlOn.onchange = () => {
+    if (!wlOn.checked && !confirm(MC.st.offline && !MC.st.auth ? 'Без списку і без ліцензії будь-хто зайде під будь-яким ніком, зокрема адміна. Точно вимкнути?'
+      : 'Вимкнути список? Зайде будь-хто, хто знає адресу сервера.')) { wlOn.checked = true; return; }
+    mcAct({op: 'wlmode', on: wlOn.checked}, wlOn.checked ? 'Пускаю лише гравців зі списку' : 'Список вимкнено — заходять усі');
+  };
+  const off = $('#mcOff');
+  if (off) off.onchange = async () => {
+    if (!confirm(off.checked ? 'Сервер перезапуститься (~30 с) і пускатиме гравців без ліцензії. Хата поставить захист паролем (якщо є під цю версію) і перенесе речі вже знайомих гравців на нові ID. Продовжити?'
+      : 'Сервер перезапуститься і знову пускатиме лише ліцензійних гравців. Речі перенесуться назад. Продовжити?')) { off.checked = !off.checked; return; }
+    const r = await mcAct({op: 'offline', on: off.checked}, off.checked ? 'Без ліцензії — увімкнено' : 'Лише ліцензія');
+    if (r && r.msg) toast(r.msg);
+  };
   const bk = $('#mcBkOn');
   if (bk) bk.onchange = () => mcAct({op: 'settings', backups: bk.checked}, bk.checked ? 'Щоденні копії увімкнено' : 'Щоденні копії вимкнено');
 }
@@ -228,7 +249,7 @@ function mcBind() {
     e.preventDefault();
     const n = $('#mcNick').value.trim();
     if (!/^[A-Za-z0-9_]{3,16}$/.test(n)) return toast('Нік — 3–16 символів: латиниця, цифри, «_»');
-    if (!MC.st.active) return toast('Спершу запусти сервер — Minecraft перевіряє нік через Mojang');
+    if (!MC.st.active) return toast('Спершу запусти сервер');
     mcAct({op: 'whitelist', nick: n, on: true}, `${n} може заходити`).then(r => { if (r && r.ok !== false) $('#mcNick').value = ''; });
   };
   $('#mcNy').onchange = e => mcAct({op: 'ny', on: e.target.checked}, e.target.checked ? 'Новорічне увімкнено' : 'Новорічне вимкнено');
