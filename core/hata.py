@@ -125,7 +125,7 @@ def demo_gazda(req):
              'model': 'WD30EFRX', 'usb': True, 'system': False, 'name': DEMO_STATE['mounted'].get('E5F6-0718')},
             {'dev': '/dev/sdc1', 'size': 3000 * G, 'fs': 'ntfs', 'label': 'Новий том', 'uuid': '7012A44612A41360', 'mountpoint': '',
              'model': 'ST33000650NS', 'usb': True, 'system': False, 'name': DEMO_STATE['mounted'].get('7012A44612A41360'),
-             'byid': 'wwn-0x5000c5003f2a3b02-part1', 'ghost': ['zfs_member «F_Pool»']}]}
+             'src': '/dev/disk/by-hata/7012A44612A41360', 'ghost': ['zfs_member «F_Pool»']}]}
     if d == 'mount':
         DEMO_STATE['mounted'][req['uuid']] = req['name']
         os.makedirs(os.path.join(DEMO_ROOT, req['name'], 'Фільми'), exist_ok=True)

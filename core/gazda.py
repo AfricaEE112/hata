@@ -193,9 +193,41 @@ def by_id(path):
     return hits[0] if hits else None
 
 
+GHOST_RULE = '/etc/udev/rules.d/61-hata-ghost.rules'
+GHOST_DIR = '/dev/disk/by-hata/'
+GHOST_CONF = '''# Хата (gazda): розділи, де blkid бачить і справжню ФС, і старі мітки ZFS/RAID, лишаються без /dev/disk/by-uuid.
+# Тут питаємо лише про справжні ФС (мітки ZFS/RAID не дивимось) і робимо стабільне /dev/disk/by-hata/<UUID>.
+# Нічого на дисках не змінює. by-id не годиться: мости в доках часто дають однакові ID різним дискам.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", ENV{ID_FS_TYPE}=="", PROGRAM=="/usr/sbin/blkid -p -n %s -s UUID -o value $devnode", RESULT=="?*", SYMLINK+="disk/by-hata/%%c"
+''' % ','.join(REAL_FS)
+
+
+def ghost_rule():
+    if read(GHOST_RULE, '') != GHOST_CONF:
+        with open(GHOST_RULE, 'w') as f:
+            f.write(GHOST_CONF)
+        run(['udevadm', 'control', '--reload'], 20)
+        return True
+    return False
+
+
+def ghost_link(path, uuid):
+    """/dev/disk/by-hata/<UUID> для розділу зі старими мітками; якщо ще немає — просимо udev переглянути цей розділ."""
+    if not uuid:
+        return None
+    link = GHOST_DIR + uuid
+    if os.path.realpath(link) != os.path.realpath(path):
+        ghost_rule()
+        run(['udevadm', 'trigger', '--action=change', path], 20)
+        run(['udevadm', 'settle', '-t', '5'], 10)
+    return link if os.path.realpath(link) == os.path.realpath(path) else None
+
+
 def fstab_src(line):
-    """(ключ, шлях пристрою) з рядка fstab Хати: UUID=… або /dev/disk/by-id/… (розділи зі старими мітками ZFS)."""
+    """(ключ, шлях пристрою) з рядка fstab Хати: UUID=…, /dev/disk/by-hata/<UUID> чи /dev/disk/by-id/… (старі мітки ZFS)."""
     src = line.split()[0]
+    if src.startswith(GHOST_DIR):
+        return src[len(GHOST_DIR):], src
     if src.startswith('UUID='):
         return src[5:], '/dev/disk/by-uuid/' + src[5:]
     if src.startswith('PARTUUID='):
@@ -222,16 +254,18 @@ def do_disks(_):
             fs, uuid, label, ghost, key = p.get('fstype'), p.get('uuid') or '', p.get('label') or '', None, None
             if not fs and p.get('type') == 'part' and not p.get('children'):
                 ghost = ghost_fs(p.get('path'))
-                bid = by_id(p.get('path')) if ghost else None
-                if ghost and bid:
-                    fs, uuid, label, key = ghost['fs'], ghost['uuid'] or bid, ghost['label'], bid
+                src = ghost and (ghost_link(p.get('path'), ghost['uuid']) or
+                                 (lambda b: b and '/dev/disk/by-id/' + b)(by_id(p.get('path'))))
+                if src:
+                    fs, label, key = ghost['fs'], ghost['label'], fstab_src(src + ' x')[0]
+                    uuid = ghost['uuid'] or key
             if not fs or fs in ('swap', 'LVM2_member', 'crypto_LUKS', 'squashfs', 'zfs_member', 'linux_raid_member'):
                 continue
             system = p.get('path') == sysdev or (p.get('mountpoint') or '') in ('/', '/boot', '/boot/efi')
             out.append({'dev': p.get('path'), 'size': p.get('size'), 'fs': fs, 'label': label,
                         'uuid': uuid, 'mountpoint': p.get('mountpoint') or '', 'model': model,
                         'usb': d.get('tran') == 'usb', 'system': system, 'name': ours.get(key or uuid),
-                        **({'byid': key, 'ghost': ghost['left']} if key else {})})
+                        **({'src': src, 'ghost': ghost['left']} if key else {})})
     return {'disks': out}
 
 
@@ -252,8 +286,8 @@ def do_mount(a):
     if disk['system']:
         raise Fail('Це системний диск, його не підключаємо як диск з даними')
     point = os.path.join(DISKS, name)
-    # розділ зі старими мітками ZFS/RAID: udev не робить by-uuid/by-partuuid → у fstab за /dev/disk/by-id/… і з явним типом
-    src = '/dev/disk/by-id/%s' % disk['byid'] if disk.get('byid') else 'UUID=%s' % uuid
+    # розділ зі старими мітками ZFS/RAID: udev не робить by-uuid → у fstab за /dev/disk/by-hata/<UUID> і з явним типом
+    src = disk.get('src') or 'UUID=%s' % uuid
     with LOCK:
         for l in read(FSTAB).splitlines():
             if l.endswith(FSTAB_MARK) and f' {point} ' in l and not l.startswith(src + ' '):
@@ -267,7 +301,7 @@ def do_mount(a):
             opts, fstype = f'nofail,x-systemd.device-timeout=10s,{uidgid},umask=022', fs
         else:
             opts, fstype = 'nofail,x-systemd.device-timeout=10s,noatime', 'auto'
-        if fstype == 'auto' and disk.get('byid'):
+        if fstype == 'auto' and disk.get('src'):
             fstype = disk['fs']                  # тут без явного типу mount не впорається (кілька підписів)
         lines.append(f'{src} {point} {fstype} {opts} 0 2 {FSTAB_MARK}')
         with open(FSTAB + '.hata-tmp', 'w') as f:
@@ -1541,6 +1575,7 @@ def serve():
     threading.Thread(target=keeper, daemon=True).start()
     try:
         arp_tune()
+        ghost_rule()
     except Exception as e:
         print('gazda: ARP-налаштування:', repr(e), flush=True)
     try:
