@@ -115,6 +115,13 @@ function mcDraw() {
       <p class="note">Minecraft → «Мережева гра» → «Додати сервер» → адреса. Порт ${s.port} стандартний, дописувати не треба.
         Заходять лише ніки зі списку гравців.</p>
       <div id="mcTun" style="margin-top:14px"></div>
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--off)"><p style="margin:0"><b>Збірка для друзів (Windows)</b></p>
+        <p class="note">Один файл: ставить Fabric окремою версією «Hata-${esc((s.pack || {}).minecraft || '')}» (і в офіційному лаунчері, і в TLauncher),
+          Sodium + Iris для FPS, новорічні текстури, шейдери (вимкнені) і сервер у списку. Далі оновлюється сам при вході в Windows.
+          Без неї теж можна зайти — звичайною грою.</p>
+        ${s.pack && s.pack.minecraft && s.pack.minecraft !== s.version ? `<p class="note" style="color:var(--yel)">Збірка під Minecraft ${esc(s.pack.minecraft)}, а сервер — ${esc(s.version)}: друзі з нею не зайдуть. Перевстанови сервер на ${esc(s.pack.minecraft)} (світ лишиться).</p>` : ''}
+        <div class="acts" style="margin-top:8px"><a class="btn" href="${esc((s.pack || {}).installer || '#')}" target="_blank" rel="noopener">Завантажити HataMinecraft.exe</a>
+          <button class="btn ghost" id="mcCopyInst">Скопіювати посилання</button></div></div>
       <details style="margin-top:12px"><summary class="note" style="cursor:pointer">якщо в тебе біла IP — без тунелю</summary>
         <div class="acts" style="margin-top:8px"><button class="btn" id="mcUpnp">Відкрити порт (UPnP)</button><button class="btn ghost" id="mcCheck">Перевірити ззовні</button></div>
         <div id="mcNet" class="note" role="status"></div></details>`, {c: 'vio'}) +
@@ -272,6 +279,10 @@ function mcBind() {
   $('#mcSave').onclick = () => mcAct({op: 'settings', restart: true, xmx: $('#mcXmx2').value, props: {
     motd: $('#mcMotd').value, difficulty: $('#mcDiff').value, gamemode: $('#mcMode').value, 'max-players': $('#mcMax').value,
     'view-distance': $('#mcView').value, pvp: $('#mcPvp').value}}, 'Збережено — сервер перезапускається', $('#mcSave'));
+  $('#mcCopyInst').onclick = async () => {
+    try { await navigator.clipboard.writeText(MC.st.pack.installer); toast('Посилання скопійовано — кидай друзям'); }
+    catch (e) { window.prompt('Посилання на інсталятор', MC.st.pack.installer); }
+  };
   $('#mcUpnp').onclick = async () => {
     const r = await mcAct({op: 'upnp'}, null, $('#mcUpnp'));
     if (!r || r.ok === false) return;

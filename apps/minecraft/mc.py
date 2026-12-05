@@ -119,10 +119,25 @@ def download(url, dest, sha1=None, sha512=None):
     os.replace(dest + '.part', dest)
 
 
+def pack():
+    """Клієнтська збірка для друзів (apps/minecraft/pack.json): її версія гри — типова й для сервера."""
+    try:
+        with open(os.path.join(APP, 'pack.json'), encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+INSTALLER_URL = 'https://github.com/AfricaEE112/hata/releases/download/mc-installer/HataMinecraft.exe'
+
+
 def releases(n=12):
     m = get_json(MANIFEST)
     vs = [v for v in m['versions'] if v['type'] == 'release'][:n]
-    return {'latest': m['latest']['release'], 'versions': [v['id'] for v in vs], '_urls': {v['id']: v['url'] for v in vs}}
+    ids = [v['id'] for v in vs]
+    want = pack().get('minecraft')
+    return {'latest': want if want in ids else m['latest']['release'], 'newest': m['latest']['release'], 'versions': ids,
+            '_urls': {v['id']: v['url'] for v in vs}}
 
 
 # ───────────────────────── Java ─────────────────────────
@@ -944,7 +959,7 @@ def nick(a):
 def status(full=True):
     st = state()
     out = {'installed': bool(st.get('version')), 'job': {k: JOB[k] for k in ('state', 'step', 'error')},
-           'port': PORT, 'lan': lan_ip()}
+           'port': PORT, 'lan': lan_ip(), 'pack': {'minecraft': pack().get('minecraft'), 'installer': INSTALLER_URL}}
     if not out['installed']:
         return out
     on = active()

@@ -97,6 +97,8 @@ def resolve(slugs, mc, loaders, kind):
             missing.append(slug)
             continue
         f = next((x for x in v['files'] if x.get('primary')), v['files'][0])
+        if any(x[1]['filename'] == f['filename'] for x in out):
+            continue
         out.append((slug, f))
         if kind == 'mod':
             queue += [d['project_id'] for d in v.get('dependencies') or []

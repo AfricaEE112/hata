@@ -120,7 +120,7 @@ def demo_mc(req):
     """Імітація сервера Minecraft для перевірки сторінки (CI і HATA_DEMO)."""
     op, m = req.get('op') or 'status', DEMO_MC
     if op == 'versions':
-        return {'ok': True, 'latest': '26.4', 'versions': ['26.4', '26.3.2', '26.3', '26.2', '26.1.1']}
+        return {'ok': True, 'latest': '26.3', 'newest': '26.4', 'versions': ['26.4', '26.3', '26.2', '26.1.1']}
     if op == 'install':
         m.update(installed=True, active=True, version=req.get('version') or '26.4', mods=['Lithium 0.20', 'FerriteCore 8.1'],
                  fabric='0.19.2', xmx=req.get('xmx') or '2G', winter=bool(req.get('winter', True)), winterBuilt=bool(req.get('winter', True)),
@@ -167,7 +167,7 @@ def demo_mc(req):
             return {'ok': True, 'installed': True, 'claimed': False, 'job': {'state': 'working', 'url': 'https://playit.gg/claim/3f9a1c2b7e', 'step': ''}}
         return {'ok': True, 'installed': True, 'claimed': True, 'active': True, 'job': {'state': 'done'},
                 'tunnels': [{'address': 'hata-snowy.gl.joinmc.link', 'type': 'Minecraft Java', 'to': '127.0.0.1:25565', 'disabled': None}]}
-    out = {'ok': True, 'port': 25565, 'lan': '192.168.3.200', 'job': {'state': 'done' if m['installed'] else 'idle', 'step': '', 'error': ''}}
+    out = {'ok': True, 'port': 25565, 'lan': '192.168.3.200', 'pack': {'minecraft': '26.3', 'installer': 'https://github.com/AfricaEE112/hata/releases/download/mc-installer/HataMinecraft.exe'}, 'job': {'state': 'done' if m['installed'] else 'idle', 'step': '', 'error': ''}}
     out.update(m)
     if m['installed']:
         out['players'] = {'online': 1, 'max': 10, 'names': ['Katamaran']} if m.get('active') else None
