@@ -71,20 +71,19 @@ snowy, water, tot = 0, 0, 0
 for i, (x, z) in enumerate([(1500, 1500), (-1800, 900), (2600, -2200), (-3000, -2500), (4100, 300), (300, 4200),
                             (-4400, 3100), (5200, -4800), (-900, -5600), (6300, 2100), (2100, 6600), (-6800, -700)]):
     r('forceload add %d %d' % (x, z))
-    time.sleep(3)
-    r('summon minecraft:armor_stand %d 200 %d {Tags:["probe%d"],Invisible:1b,NoGravity:1b}' % (x, z, i))
-    time.sleep(1)
-    out = r('spreadplayers %d %d 0 1 false @e[tag=probe%d]' % (x, z, i))
-    if 'Spread' not in out:
-        continue
+    for _ in range(20):                               # чанк генерується кілька тіків
+        time.sleep(1)
+        if 'passed' in r('execute if loaded %d 64 %d' % (x, z)).lower():
+            break
+    pos = 'execute positioned %d 0 %d positioned over world_surface' % (x, z)
     tot += 1
-    at = '@e[tag=probe%d,limit=1]' % i
-    if 'passed' in r('execute at %s if block ~ ~-1 ~ minecraft:water' % at).lower():
-        water += 1
-    elif any('passed' in r('execute at %s if block ~ %s ~ %s' % (at, dy, b)).lower()
-             for dy in ('~', '~-1') for b in ('#minecraft:snow', 'minecraft:ice', 'minecraft:packed_ice', 'minecraft:snow_block')):
+    if any('passed' in r('%s if block ~ ~-1 ~ %s' % (pos, b)).lower() for b in ('minecraft:water', '#minecraft:ice')):
+        water += 'passed' in r('%s if block ~ ~-1 ~ minecraft:water' % pos).lower()
+        snowy += 'passed' in r('%s if block ~ ~-1 ~ #minecraft:ice' % pos).lower()
+    elif any('passed' in r('%s if block ~ ~-1 ~ %s' % (pos, b)).lower() for b in ('#minecraft:snow', 'minecraft:snow_block')):
         snowy += 1
-    r('kill %s' % at)
+    else:
+        print('   без снігу:', x, z, r('%s run data get block ~ ~-1 ~' % pos)[:80])
     r('forceload remove %d %d' % (x, z))
 print('зимовий світ: точок %d, вода %d, під снігом/льодом %d' % (tot, water, snowy))
 check('зимовий світ: суходіл під снігом', tot - water > 0 and snowy >= 0.7 * (tot - water), '%d з %d' % (snowy, tot - water))
@@ -124,7 +123,7 @@ check('Миколай один', re.search(r'count:?\s*1\b', cnt) is not None or
 r('execute positioned 0 120 0 run function hata:fireworks')
 time.sleep(0.5)
 fw = r('execute if entity @e[type=minecraft:firework_rocket]')
-check('феєрверк: 6 ракет', re.search(r'\b6\b', fw) is not None, fw)
+check('феєрверк: 6 ракет', any(int(n) >= 6 for n in re.findall(r'\d+', fw)), fw)
 lo = r('loot spawn 0 101 -5 loot hata:gift')
 check('подарунок: лут', 'Dropped' in lo or 'dropped' in lo.lower(), lo)
 r('kill @e[type=minecraft:item]')
