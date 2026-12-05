@@ -70,7 +70,10 @@ print('файли модів:', sorted(os.listdir(os.path.join(mc.SRV, 'mods')))
 snowy, water, tot = 0, 0, 0
 for i, (x, z) in enumerate([(1500, 1500), (-1800, 900), (2600, -2200), (-3000, -2500), (4100, 300), (300, 4200),
                             (-4400, 3100), (5200, -4800), (-900, -5600), (6300, 2100), (2100, 6600), (-6800, -700)]):
-    r('summon minecraft:armor_stand %d 200 %d {Tags:["probe%d"],Invisible:1b}' % (x, z, i))
+    r('forceload add %d %d' % (x, z))
+    time.sleep(3)
+    r('summon minecraft:armor_stand %d 200 %d {Tags:["probe%d"],Invisible:1b,NoGravity:1b}' % (x, z, i))
+    time.sleep(1)
     out = r('spreadplayers %d %d 0 1 false @e[tag=probe%d]' % (x, z, i))
     if 'Spread' not in out:
         continue
@@ -82,6 +85,7 @@ for i, (x, z) in enumerate([(1500, 1500), (-1800, 900), (2600, -2200), (-3000, -
              for dy in ('~', '~-1') for b in ('#minecraft:snow', 'minecraft:ice', 'minecraft:packed_ice', 'minecraft:snow_block')):
         snowy += 1
     r('kill %s' % at)
+    r('forceload remove %d %d' % (x, z))
 print('зимовий світ: точок %d, вода %d, під снігом/льодом %d' % (tot, water, snowy))
 check('зимовий світ: суходіл під снігом', tot - water > 0 and snowy >= 0.7 * (tot - water), '%d з %d' % (snowy, tot - water))
 
