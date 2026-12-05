@@ -161,7 +161,7 @@ for l in bad[:40]:
 check('журнал без помилок наших наборів даних', not bad, '%d рядків' % len(bad))
 
 # ── попередня генерація (Chunky) і межа світу ──
-pg_out = mc.pregen({'what': 'start', 'radius': 160, 'x': 4000, 'z': 4000, 'border': False, 'auto': True})
+pg_out = mc.pregen({'what': 'start', 'radius': 256, 'x': 4000, 'z': 4000, 'border': False, 'auto': True})
 print('chunky start:', pg_out[:200])
 done_pg = False
 for _ in range(90):
