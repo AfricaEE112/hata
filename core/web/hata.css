@@ -417,3 +417,20 @@ button.fm-name{font-weight:600}
 .tdotl{stroke-width:7}
 .dk-ai{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;color:var(--dim);cursor:pointer}
 .dk-ai input{accent-color:var(--acc)}
+
+/* ТО · енергія */
+.en-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px 20px;margin-bottom:14px}
+.en-tiles .k{font-size:12px;color:var(--dim)}
+.en-tiles .v{font-size:22px;font-weight:600;white-space:nowrap;margin:2px 0}
+.en-tiles .s{font-size:12px;color:var(--yel)}
+.en-bar{display:flex;height:10px;border-radius:3px;overflow:hidden;background:var(--line);margin:4px 0 8px}
+.en-bar i{display:block;height:100%}
+.en-leg{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12px;color:var(--dim)}
+.en-leg i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.en-days{display:flex;align-items:stretch;gap:3px;height:110px;margin:10px 0 4px;border-bottom:1px solid var(--line)}
+.en-days .d{flex:1;display:flex;flex-direction:column-reverse;min-width:0}
+.en-days .d i{display:block;width:100%}
+.en-days .d:hover{outline:1px solid var(--fg);outline-offset:1px}
+.en-dlab{display:flex;gap:3px;font-size:10px;color:var(--dim)}
+.en-dlab span{flex:1;min-width:0;text-align:center;overflow:visible;white-space:nowrap}
+.en-set{margin-top:14px}

@@ -7,7 +7,7 @@
   процесор (завантаження, частота, температура, споживання, тротлінг), усі датчики температури й кулери,
   пам'ять, батарея (заряд, знос, цикли, споживання), мережа (трафік, сигнал Wi-Fi, доступність інтернету),
   диски (температура, сон, навантаження, заповненість, лічильники SMART), служби, режим продуктивності,
-  черга субтитрів ШІ.
+  черга субтитрів ШІ; енергія — модель споживання від розетки (ноутбук, диски з доком, кулер доку), кВт·год і гривні.
 Події: сон і пробудження дисків (і хто розбудив), відвали й помилки USB/дисків із журналу ядра, увімкнення
 й раптові вимкнення сервера, відключення світла (живлення від батареї), інтернету, падіння служб, перегрів,
 зміни SMART, копії, субтитри ШІ.
@@ -42,6 +42,24 @@ DEFAULT_LIMITS = {'disk_temp': 50, 'cpu_temp': 90, 'cpu_hot_min': 15, 'parks_day
                   'bat_drop': 3, 'backup_days': 2}
 LIMIT_RANGE = {'disk_temp': (35, 70), 'cpu_temp': (60, 105), 'cpu_hot_min': (1, 600), 'parks_day': (10, 100000),
                'wakes_day': (2, 1000), 'bat_drop': (1, 50), 'backup_days': (1, 30)}
+
+# Енергія: модель споживання Хати «від розетки». Процесор міряємо точно (лічильник RAPL), диски — за станом
+# сон / без роботи / робота, решта — типові значення. Після звірки з ватметром у розетці множимо на поправку (calib).
+TARIFF = 4.32                 # грн за кВт·год (єдина ціна для населення)
+HOUSE_DB = '/var/lib/hata/house.db'
+EFF_LAPTOP = 0.87             # ККД блока живлення ноутбука
+EFF_DOCK = 0.85               # ККД блока живлення доку (12 В)
+EFF_USB = 0.80                # ККД USB-зарядки кулера
+LAPTOP_BASE_W = 4.0           # плата, пам'ять, SSD, Wi-Fi, закритий екран — усе, крім процесора
+HUB_W = 1.0                   # USB-хаб з Ethernet
+DOCK_W = 2.5                  # електроніка доку: міст, власний блок живлення
+FAN_BASE_W = 0.5              # ESP32 + кулер на мінімумі
+FAN_MAX_W = 2.0               # кулер 120 мм на повних обертах (понад мінімум)
+FAN_MAX_RPM = 1550
+DISK_W = {'3.5/7200': (0.8, 5.5, 8.5),      # спить, без роботи, на повну
+          '3.5/5400': (0.5, 3.5, 5.5),
+          '2.5': (0.15, 1.0, 1.8)}
+PW_PARTS = ('laptop', 'disks', 'fan')
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS samples(ts INTEGER, key TEXT, v REAL);
@@ -661,6 +679,8 @@ class Collector:
         self.slow_at = 0
         self.disk_meta = store.meta('disks', {}) or {}
         self.started = time.time()
+        self.cpu_w = None
+        self.bat = None
 
     # ── допоміжне ──
     def delta(self, key, val, now):
@@ -679,7 +699,7 @@ class Collector:
         slow = now - self.slow_at >= SLOW_EVERY
         if slow:
             self.slow_at = now
-        for part in (self.cpu, self.sensors, self.power, self.memnet, self.disks, self.kernel, self.services,
+        for part in (self.cpu, self.sensors, self.power, self.memnet, self.disks, self.energy, self.kernel, self.services,
                      self.boost, self.vidbox, self.backups):
             try:
                 part(now, slow)
@@ -754,7 +774,8 @@ class Collector:
         if r:
             d, dt = self.delta('rapl', r[0], now)
             if d is not None and dt:
-                self.add(now, 'cpu.w', round((d if d >= 0 else d + r[1]) / dt / 1e6, 2))
+                self.cpu_w = round((d if d >= 0 else d + r[1]) / dt / 1e6, 2)
+                self.add(now, 'cpu.w', self.cpu_w)
         th = throttle_total()
         if th is not None:
             self.add(now, 'cpu.throttle', th)
@@ -776,6 +797,7 @@ class Collector:
 
     def power(self, now, slow):
         b = battery()
+        self.bat = b
         if not b:
             return
         self.add(now, 'bat.pct', b['pct'])
@@ -917,6 +939,47 @@ class Collector:
                 t0 = abs(gone.pop(n))
                 if now - t0 >= 120:
                     self.s.event(now, 'disk_back', n, 'acc', 'Диск %s повернувся — не було %s' % (n, dur_text(now - t0)), now - t0)
+
+    def energy(self, now, slow):
+        """Скільки Хата бере з розетки зараз (модель, Вт): ноутбук, диски з доком, кулер доку."""
+        b = self.bat
+        if b and b.get('ac') is False:          # світла немає — з мережі нічого не беремо (ноутбук на батареї, док вимкнений)
+            for part in PW_PARTS + ('total',):
+                self.add(now, 'pw.' + part, 0)
+            return
+        charge = b['w'] if b and b.get('w') and b.get('status') == 'Charging' else 0
+        cpu = self.cpu_w if self.cpu_w is not None else 3.0
+        laptop = (LAPTOP_BASE_W + cpu + charge + HUB_W) / EFF_LAPTOP
+        st = diskstats()
+        bus, dock = 0.0, 0.0                    # 2,5" живляться від ноутбука (USB чи SATA), 3,5" — від блока доку
+        try:
+            tree = self.g.lsblk_tree()
+        except Exception:
+            tree = []
+        smart = {k: v for k, v in (getattr(self.g, 'SMART', None) or {}).items()}
+        for d in tree:
+            if d.get('type') != 'disk' or str(d.get('rota')) not in ('1', 'True', 'true'):
+                continue
+            sm = smart.get(d.get('path')) or {}
+            cls = disk_class(sm.get('form'), sm.get('rpm'), int(d.get('size') or 0))
+            io = st.get(d.get('name'))
+            busy = 0.0
+            if io:
+                dt_ms, dt = self.delta('en.%s' % d.get('name'), io[2], now)
+                if dt_ms is not None and dt:
+                    busy = min(1.0, max(0.0, dt_ms / (dt * 1000)))
+            sleep_w, idle_w, max_w = DISK_W[cls]
+            w = sleep_w if sm.get('state') == 'standby' else idle_w + (max_w - idle_w) * busy
+            if cls == '2.5':
+                bus += w
+            else:
+                dock += w
+        disks = bus / EFF_LAPTOP + ((dock + DOCK_W) / EFF_DOCK if dock else 0)
+        fan = fan_watts(now)
+        self.add(now, 'pw.laptop', round(laptop, 2))
+        self.add(now, 'pw.disks', round(disks, 2))
+        self.add(now, 'pw.fan', round(fan, 2))
+        self.add(now, 'pw.total', round(laptop + disks + fan, 2))
 
     def smart_changed(self, did, k, v, names, now):
         """Погані лічильники записуємо одразу, а їхнє зростання — подія."""
@@ -1223,6 +1286,160 @@ def limits(g):
     return dict(DEFAULT_LIMITS, **{k: v for k, v in (st.get('health_limits') or {}).items() if k in DEFAULT_LIMITS})
 
 
+# ───────────────────────── енергія ─────────────────────────
+
+def disk_class(form, rpm, size):
+    """«3.5/7200», «3.5/5400» або «2.5» — за SMART (форм-фактор, оберти), без SMART — за об'ємом."""
+    f = str(form or '')
+    if f.startswith('2.5') or not f.startswith('3.5') and size and size < 1.5e12:
+        return '2.5'
+    try:
+        r = int(rpm or 0)
+    except (TypeError, ValueError):
+        r = 0
+    return '3.5/5400' if 0 < r < 7000 else '3.5/7200'
+
+
+def fan_watts(now, path=None):
+    """Кулер доку: плата DockFan шле оберти в «Будинок» (house.db). Плати немає — 0."""
+    path = path or HOUSE_DB
+    if not os.path.exists(path):
+        return 0.0
+    try:
+        con = sqlite3.connect('file:%s?mode=ro' % path, uri=True, timeout=2)
+        try:
+            r = con.execute("SELECT value FROM readings WHERE device='dockfan' AND key='fan.rpm' AND ts>=? ORDER BY ts DESC LIMIT 1",
+                            (now - 180,)).fetchone()
+            seen = con.execute("SELECT last_seen FROM devices WHERE device='dockfan'").fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return 0.0
+    if r is not None:
+        rpm = max(0.0, float(r[0] or 0))
+        return (FAN_BASE_W + FAN_MAX_W * min(1.0, rpm / FAN_MAX_RPM) ** 3) / EFF_USB
+    if seen and seen[0] and now - seen[0] < 86400:      # плата є, але свіжих обертів немає — типове значення
+        return (FAN_BASE_W + FAN_MAX_W * 0.3) / EFF_USB
+    return 0.0
+
+
+def month_start(ts):
+    t = time.localtime(ts)
+    return int(time.mktime((t.tm_year, t.tm_mon, 1, 0, 0, 0, 0, 0, -1)))
+
+
+def next_month(ts):
+    t = time.localtime(ts)
+    y, m = (t.tm_year + 1, 1) if t.tm_mon == 12 else (t.tm_year, t.tm_mon + 1)
+    return int(time.mktime((y, m, 1, 0, 0, 0, 0, 0, -1)))
+
+
+def wh(store, key, a, b, now=None):
+    """Ват-години за [a, b) з показника потужності: кожен щохвилинний замір — хвилина роботи.
+    Коли сервер вимкнений, замірів немає — і споживання за цей час нуль (так і є: без світла док теж стоїть)."""
+    now = int(now or time.time())
+    if b <= a:
+        return 0.0
+    cut_raw = now - RAW_DAYS * 86400 + 3600
+    cut_raw -= cut_raw % 3600
+    cut_hour = local_day(now - HOUR_DAYS * 86400 + 86400)
+    total = 0.0
+    for src, x, y in (('daily', a, min(b, cut_hour)), ('hourly', max(a, cut_hour), min(b, cut_raw)), ('samples', max(a, cut_raw), b)):
+        if y <= x:
+            continue
+        if src == 'samples':
+            r = store.q('SELECT SUM(v) AS s FROM samples WHERE key=? AND ts>=? AND ts<?', (key, x, y))
+        else:
+            r = store.q('SELECT SUM(avg * n) AS s FROM %s WHERE key=? AND ts>=? AND ts<?' % src, (key, x, y))
+        total += (r[0]['s'] or 0) / 60
+    return total
+
+
+def energy_conf(store, g=None):
+    """Тариф і поправка звірки: у стані gazda (на сервері) або в meta бази (демо)."""
+    st = g.load_state() if g is not None and hasattr(g, 'load_state') else None
+    c = (st.get('energy') if st is not None else store.meta('energy')) or {}
+    return {'tariff': float(c.get('tariff') or TARIFF), 'calib': float(c.get('calib') or 1.0),
+            'meter_w': c.get('meter_w'), 'model_w': c.get('model_w'), 'calib_at': c.get('calib_at')}
+
+
+def num(v, what):
+    try:
+        return float(str(v).replace(',', '.').strip())
+    except ValueError:
+        raise ValueError('%s — це число' % what)
+
+
+def energy_set(cur, a, store, now=None):
+    """Нові налаштування: тариф; звірка з ватметром (скільки Вт показує розетка зараз); скидання звірки."""
+    now = int(now or time.time())
+    store.flush()
+    c = dict(cur or {})
+    if a.get('tariff') not in (None, ''):
+        t = num(a['tariff'], 'Тариф')
+        if not 0.1 <= t <= 50:
+            raise ValueError('Тариф має бути від 0,1 до 50 грн за кВт·год')
+        c['tariff'] = round(t, 4)
+    if a.get('reset_calib'):
+        for k in ('calib', 'meter_w', 'model_w', 'calib_at'):
+            c.pop(k, None)
+    if a.get('meter_w') not in (None, ''):
+        m = num(a['meter_w'], 'Покази ватметра')
+        if not 1 <= m <= 2000:
+            raise ValueError('Ватметр має показувати від 1 до 2000 Вт')
+        r = store.q("SELECT AVG(v) AS v FROM samples WHERE key='pw.total' AND ts>=?", (now - 300,))
+        model = r[0]['v'] if r else None
+        if not model:
+            raise ValueError('Ще немає свіжого заміру моделі — зачекай хвилину й спробуй ще раз')
+        k = m / model
+        if not 0.3 <= k <= 3:
+            raise ValueError('Ватметр показує %s Вт, а модель — %s Вт: різниця завелика. Перевір, що в розетку з ватметром '
+                             'увімкнено саме ноутбук, док і зарядку кулера, і більше нічого' % (('%g' % m).replace('.', ','), ('%.1f' % model).replace('.', ',')))
+        c.update(calib=round(k, 3), meter_w=m, model_w=round(model, 1), calib_at=now)
+    return c
+
+
+def energy(store, conf, now=None):
+    """Звіт для панелі: зараз, сьогодні, місяць, прогноз, останні 30 днів і місяці — у кВт·год і гривнях."""
+    now = int(now or time.time())
+    k = conf['calib']
+    kwh = lambda key, a, b: round(wh(store, key, a, b, now) * k / 1000, 3)
+    r = store.q("SELECT MIN(t) AS t FROM (SELECT MIN(ts) AS t FROM samples WHERE key='pw.total' UNION ALL "
+                "SELECT MIN(ts) FROM hourly WHERE key='pw.total' UNION ALL SELECT MIN(ts) FROM daily WHERE key='pw.total')")
+    since = r[0]['t'] if r else None
+    cur = {}
+    for p in PW_PARTS + ('total',):
+        x = store.q('SELECT ts, v FROM samples WHERE key=? ORDER BY ts DESC LIMIT 1', ('pw.' + p,))
+        cur[p] = round(x[0]['v'] * k, 1) if x and now - x[0]['ts'] < 300 else None
+    day0, m0, nm0 = local_day(now), month_start(now), next_month(now)
+    pm0 = month_start(m0 - 3600)
+    month = kwh('pw.total', m0, now)
+    forecast = avg_w = None
+    if since:
+        a7 = max(now - 7 * 86400, since)
+        if now - a7 >= 3600:
+            avg_w = wh(store, 'pw.total', a7, now, now) / ((now - a7) / 3600) * k
+            forecast = round(month + avg_w * (nm0 - now) / 3600 / 1000, 2)
+    days = []
+    d = local_day(now - 29 * 86400)
+    while d <= day0:
+        nd = local_day(d + 86400 + 7200)
+        if since and nd > local_day(since):
+            days.append([d] + [kwh('pw.' + p, d, min(nd, now)) for p in ('total',) + PW_PARTS])
+        d = nd
+    months = []
+    m = m0
+    for _ in range(12):
+        if since and next_month(m) > since:
+            months.append([m, kwh('pw.total', m, min(next_month(m), now))])
+        m = month_start(m - 3600)
+    return {'now': cur, 'today': kwh('pw.total', day0, now), 'yesterday': kwh('pw.total', local_day(day0 - 3600), day0),
+            'month': month, 'month_start': m0, 'month_end': nm0, 'prev_month': kwh('pw.total', pm0, m0), 'forecast': forecast,
+            'avg_w': round(avg_w, 1) if avg_w is not None else None, 'days': days, 'months': months, 'since': since,
+            'tariff': conf['tariff'], 'calib': k, 'meter_w': conf.get('meter_w'), 'model_w': conf.get('model_w'),
+            'calib_at': conf.get('calib_at')}
+
+
 # ───────────────────────── запити панелі ─────────────────────────
 
 RANGES = {'6h': (6 * 3600, 60), '24h': (86400, 300), '7d': (7 * 86400, 3600), '30d': (30 * 86400, 3 * 3600),
@@ -1522,7 +1739,7 @@ def export_csv(store, rng, now=None):
 
 
 def handle(store, a, g=None, now=None):
-    """Дія gazda «health»: op = summary | series | events | table | limits | export."""
+    """Дія gazda «health»: op = summary | series | events | table | limits | export | energy."""
     op = a.get('op') or 'summary'
     with LOCK:
         if COLLECTOR is not None and COLLECTOR.s is store and store.meta('disks', {}) != COLLECTOR.disk_meta:
@@ -1534,7 +1751,13 @@ def handle(store, a, g=None, now=None):
         return summary(store, lim, now)
     if op == 'series':
         keys = [str(k) for k in (a.get('keys') or []) if re.fullmatch(r'[\w.:-]{1,80}', str(k))]
-        return series(store, keys, rng, now)
+        out = series(store, keys, rng, now)
+        k = energy_conf(store, g)['calib']
+        if k != 1:                 # потужність «з розетки» — з поправкою звірки, як і в цифрах енергії
+            for key, v in out['series'].items():
+                if key.startswith('pw.'):
+                    v['points'] = [[p[0]] + [round(x * k, 2) for x in p[1:]] for p in v['points']]
+        return out
     if op == 'keys':
         span = RANGES.get(rng)[0]
         return {'keys': store.keys(int(now or time.time()) - span), 'disks': store.meta('disks', {}) or {}}
@@ -1554,6 +1777,8 @@ def handle(store, a, g=None, now=None):
         return {'text': export_csv(store, rng, now), 'name': 'hata-to-%s.csv' % rng}
     if op == 'limits':
         return {'limits': lim, 'defaults': DEFAULT_LIMITS, 'range': LIMIT_RANGE}
+    if op == 'energy':
+        return energy(store, energy_conf(store, g), now)
     raise ValueError('Невідома дія ТО')
 
 
@@ -1631,7 +1856,8 @@ def demo_fill(path, days=35):
         room = 21 + 2.5 * math.sin((hr - 9) / 24 * 2 * math.pi) + (t - t0) / 86400 * 0.05
         ct = room + 16 + load * 0.38 + rnd.random() * 2 - (8 if boost else 0)
         add = lambda k, v: rows.append((t, k, round(v, 2)))
-        add('cpu.load', load); add('cpu.temp', ct); add('cpu.freq', 1100 + load * 25 + rnd.random() * 200); add('cpu.w', 3 + load * 0.22 + rnd.random())
+        cw = 3 + load * 0.22 + rnd.random()
+        add('cpu.load', load); add('cpu.temp', ct); add('cpu.freq', 1100 + load * 25 + rnd.random() * 200); add('cpu.w', cw)
         add('t.acpi', ct - 6); add('t.nvme', room + 13 + load * 0.05); add('t.wifi', room + 18); add('t.pch', room + 22)
         add('fan.asus1', 7000 if boost else 1900 + load * 30 + (rnd.random() * 200) if ct > 50 else 0)
         add('mem.used', 11 + (14 if evening else 0) + (30 if boost else 0) + rnd.random() * 2); add('swap.used', 5 + (3 if boost else 0))
@@ -1692,6 +1918,19 @@ def demo_fill(path, days=35):
                 for k, v in c.items():
                     add(pre + k, v)
                 add(pre + 'used', {'WDWX1': 96.4, 'TOS1': 81.2, 'S6X1': 16.1}[did] + (t - t0) / 86400 * 0.02)
+        # енергія (модель): старі заміри — раз на 10 хв, тож у демо кожен «важить» 10 хвилин
+        wt = 10 if t < raw_from else 1
+        if off:
+            for p in PW_PARTS + ('total',):
+                add('pw.' + p, 0)
+        else:
+            lap = (LAPTOP_BASE_W + cw + HUB_W) / EFF_LAPTOP
+            dock_on = evening or boost
+            dsk = sum(DISK_W['2.5'][1 if awake.get(i) else 0] for i in ('WDWX1', 'TOS1')) / EFF_LAPTOP + \
+                (3 * DISK_W['3.5/7200'][1 if dock_on else 0] + DOCK_W) / EFF_DOCK
+            fan = (FAN_BASE_W + FAN_MAX_W * (0.35 if dock_on else 0.03)) / EFF_USB
+            for p, v in (('laptop', lap), ('disks', dsk), ('fan', fan), ('total', lap + dsk + fan)):
+                add('pw.' + p, v * wt)
         if len(rows) > 200000:
             s.con.executemany('INSERT INTO samples(ts, key, v) VALUES(?,?,?)', rows)
             rows = []

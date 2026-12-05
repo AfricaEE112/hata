@@ -219,6 +219,13 @@ with sync_playwright() as p:
     li = pg.evaluate("""async () => (await fetch('/api/health', {method: 'POST', headers: {'Content-Type': 'application/json'},
                        body: JSON.stringify({op: 'set_limits', limits: {disk_temp: 47}})})).json()""")
     assert li['limits']['disk_temp'] == 47, li
+    # енергія: модель щохвилини пише pw.*, звіт рахує кВт·год і гривні, тариф зберігається
+    en = jget('/api/health?op=energy')
+    print('ТО енергія:', {k: en.get(k) for k in ('now', 'today', 'month', 'forecast', 'tariff')})
+    assert en.get('ok') and en['now'].get('total') and en['now']['total'] > 0 and en['tariff'] > 0, en
+    et = pg.evaluate("""async () => (await fetch('/api/health', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                       body: JSON.stringify({op: 'set_energy', tariff: '4,5'})})).json()""")
+    assert et.get('ok') and abs(et['tariff'] - 4.5) < 1e-6, et
     csv = pg.evaluate("async () => (await fetch('/api/health/export?range=24h&fmt=csv')).text()")
     assert 'показник' in csv and 'cpu.load' in csv, csv[:300]
     # копії налаштовані вище — зауваження «вимкнені» бути не повинно
