@@ -54,7 +54,7 @@ async function mcLoad(soft) {
     if (!st.installed || st.job.state === 'working' || st.job.state === 'error' && !st.version) {
       if (!soft || !$('#mcSetup') || st.job.state === 'working' || (was && was.job.state === 'working')) await mcSetup();
     } else {
-      if (!soft || !$('#mcLive') || (was && was.job.state === 'working')) mcDraw(); else mcLive();
+      if (!soft || !$('#mcLive') || (was && was.job.state === 'working')) mcDraw(); else { mcLive(); mcWorld(); }
       const t = await api('/api/mc', {op: 'tunnel', what: 'status'});
       if (t.ok !== false) { MC.tun = t; mcTun(); }
     }
@@ -159,12 +159,14 @@ function mcDraw() {
       <div class="acts"><button class="btn primary" id="mcSave">Зберегти й перезапустити</button>
         <button class="btn ghost" id="mcReinst" title="Свіжі версії модів сервера (Lithium, FerriteCore, Tree Harvester, Snow Under Trees…). Світ і налаштування лишаються.">Оновити моди сервера</button></div>
       <p class="note">Перезапуск — ~30 с, гравців викине, світ зберігається.</p>`, {c: 'yel'}) +
+    win('світ', '<div id="mcWorld"><p class="note"><span class="spin"></span></p></div>', {c: 'acc', id: 'mcWorldW'}) +
     win('копії світу', '<div id="mcBk"></div>') +
     win('консоль', `<pre class="mc-log" id="mcLog" aria-live="off"></pre>
       <form class="mc-row" id="mcCmdF"><input class="mc-in" id="mcCmd" placeholder="команда сервера, напр. time set night" aria-label="Команда сервера" autocomplete="off"><button class="btn">Виконати</button></form>
       <div class="note" id="mcOut" role="status"></div>`, {cls: 'w9'}) + `</div>`;
   mcLive();
   mcBind();
+  mcWorld(true);
 }
 
 function mcLive() {
@@ -201,9 +203,12 @@ function mcLive() {
         : s.auth ? 'Увімкнено. Кожен при першому вході задає пароль: <b>/register пароль пароль</b>, далі — <b>/login пароль</b>. Так ніхто не зайде під чужим ніком.'
         : '<span style="color:var(--yel)">Увімкнено без захисту паролем — будь-хто може зайти під чужим ніком, зокрема адміна. Тримай список гравців увімкненим.</span>'}</small></span></label>`;
   const bk = s.backups || [];
-  if ($('#mcBk')) $('#mcBk').innerHTML = (bk.length ? bk.map(b => `<div class="row"><div class="l"><b>${esc(b.name.replace(/^world-|\.tar\.gz$/g, ''))}</b><small>${mcBytes(b.size)} · ${esc(mcAgo(b.at))}</small></div></div>`).join('')
+  const bkLabel = n => n.replace(/^world-|\.tar\.gz$/g, '').replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/, '$3.$2.$1 $4:$5')
+    .replace('-before-restore', ' · перед відновленням').replace('-old', ' · старий світ');
+  if ($('#mcBk')) $('#mcBk').innerHTML = (bk.length ? bk.map(b => `<div class="row"><div class="l"><b>${esc(bkLabel(b.name))}</b><small>${b.snap ? 'знімок' : mcBytes(b.size)} · ${esc(mcAgo(b.at))}</small></div>
+      <button class="btn ghost" data-mcrest="${esc(b.name)}">Відновити</button></div>`).join('')
       : '<p class="note" style="margin:0">Копій ще немає.</p>') +
-    `<label class="mc-chk"><input type="checkbox" id="mcBkOn" ${s.backupsOn ? 'checked' : ''}><span>Щодня о 05:00<small>Зберігаю останні 7, на SSD у /var/lib/hata-mc/backups.</small></span></label>
+    `<label class="mc-chk"><input type="checkbox" id="mcBkOn" ${s.backupsOn ? 'checked' : ''}><span>Щодня о 05:00<small>Останні 7 знімків на SSD. Незмінені файли між знімками не дублюються — навіть великий світ займає місце майже один раз.</small></span></label>
      <div class="acts"><button class="btn" data-mcdo="backup">Зберегти копію зараз</button></div>`;
   const log = $('#mcLog');
   if (log && document.activeElement !== log) {
@@ -248,6 +253,10 @@ function mcBindLive() {
     if (confirm(`Прибрати ${b.dataset.mcwl} зі списку гравців?`)) mcAct({op: 'whitelist', nick: b.dataset.mcwl, on: false}, 'Прибрано', b);
   });
   $$('#mcBody [data-mcop]').forEach(b => b.onclick = () => mcAct({op: 'op', nick: b.dataset.mcop, on: !!b.dataset.on}, b.dataset.on ? 'Тепер адмін' : 'Більше не адмін', b));
+  $$('#mcBody [data-mcrest]').forEach(b => b.onclick = () => {
+    if (confirm('Повернути світ до копії «' + b.dataset.mcrest + '»? Поточний світ спершу збережеться окремою копією. Сервер перезапуститься.'))
+      mcAct({op: 'restore', name: b.dataset.mcrest}, 'Світ відновлено', b);
+  });
   const wlOn = $('#mcWlOn');
   if (wlOn) wlOn.onchange = () => {
     if (!wlOn.checked && !confirm(MC.st.offline && !MC.st.auth ? 'Без списку і без ліцензії будь-хто зайде під будь-яким ніком, зокрема адміна. Точно вимкнути?'
@@ -368,4 +377,65 @@ function mcTun() {
   };
   if ($('#mcTunGo')) $('#mcTunGo').onclick = e => go('connect', e.target);
   if ($('#mcTunOff')) $('#mcTunOff').onclick = e => { if (!t.tunnels || !t.tunnels.length ? true : confirm('Від’єднати тунель? Друзі не зможуть зайти, поки не підключиш знову (адреса може змінитись).')) go('disconnect', e.target); };
+}
+
+// ── світ: попередня генерація (Chunky), межа, новий світ ──
+const MC_SIZES = [[2500, '5 × 5 тис.'], [5000, '10 × 10 тис.'], [10000, '20 × 20 тис.'], [15000, '30 × 30 тис.']];
+const mcGB = b => (b / 2 ** 30).toFixed(b < 10 * 2 ** 30 ? 1 : 0).replace('.', ',') + ' ГБ';
+function mcEst(r) {
+  const ch = (2 * r / 16 + 1) ** 2;
+  return {chunks: ch, bytes: ch * 9 * 1024, hours: ch / 60 / 3600};
+}
+async function mcWorld(force) {
+  const el = $('#mcWorld');
+  if (!el || (!force && el.contains(document.activeElement))) return;
+  const w = await api('/api/mc', {op: 'world'});
+  if (!$('#mcWorld') || w.ok === false) return;
+  MC.world = w;
+  const pg = w.pregen, cfg = w.pregenCfg, r = cfg ? cfg.radius : 5000, e = mcEst(r);
+  const running = pg && pg.percent != null && pg.percent < 100;
+  el.innerHTML = `
+    <dl class="kv"><dt>розмір</dt><dd>${mcGB(w.size)} · вільно на SSD ${mcGB(w.free)}</dd>
+      <dt>сід</dt><dd>${esc(w.seed || 'випадковий')}</dd>
+      <dt>межа</dt><dd>${w.border && w.border < 5e7 ? Math.round(w.border).toLocaleString('uk-UA') + ' блоків' : 'немає'}</dd></dl>
+    <p style="margin:14px 0 6px"><b>Згенерувати наперед</b></p>
+    ${!w.chunky ? '<p class="note">Потрібен мод Chunky — натисни «Оновити моди сервера» в налаштуваннях.</p>' : pg ? `
+      <div class="bar" style="height:8px;background:var(--off);border-radius:4px;overflow:hidden"><i style="display:block;height:100%;width:${pg.percent || 0}%;background:var(--acc)"></i></div>
+      <p class="note">${pg.percent != null ? pg.percent.toFixed(1).replace('.', ',') + '%' : ''}${pg.rate ? ' · ' + Math.round(pg.rate) + ' чанків/с' : ''}${pg.eta ? ' · лишилось ~' + esc(pg.eta) : ''}
+        ${cfg && cfg.byHata ? ' · <span style="color:var(--yel)">пауза, бо хтось грає</span>' : ''}</p>
+      <label class="mc-chk"><input type="checkbox" id="mcPgAuto" ${cfg && cfg.auto ? 'checked' : ''}><span>Пауза, поки хтось грає<small>Генерація вантажить процесор — гравцям лагало б.</small></span></label>
+      <div class="acts">${running ? '<button class="btn" data-mcpg="pause">Пауза</button>' : ''}<button class="btn ghost" data-mcpg="continue">Продовжити</button><button class="btn ghost" data-mcpg="cancel">Скасувати</button></div>` : `
+      <div class="seg" id="mcPgSize" role="radiogroup" aria-label="Розмір">${MC_SIZES.map(([v, l]) => `<button type="button" data-r="${v}" class="${v === r ? 'on' : ''}" aria-pressed="${v === r}">${l}</button>`).join('')}</div>
+      <p class="note" id="mcPgEst"></p>
+      <label class="mc-chk"><input type="checkbox" id="mcPgBorder" checked><span>Поставити межу світу по краю<small>Тоді ніхто не забреде в незгенероване — лагів не буде взагалі.</small></span></label>
+      <div class="acts"><button class="btn primary" id="mcPgGo">Почати генерацію</button></div>`}
+    <details style="margin-top:14px"><summary class="note" style="cursor:pointer">межа світу й новий світ</summary>
+      <form class="mc-row" id="mcBorderF"><input class="mc-in" id="mcBorder" type="number" min="0" max="200000" placeholder="межа, блоків (0 — прибрати)" aria-label="Межа світу в блоках"><button class="btn">Поставити межу</button></form>
+      <form class="mc-row" id="mcNewF"><input class="mc-in" id="mcSeed" placeholder="сід (порожньо — випадковий)" aria-label="Сід нового світу" maxlength="64"><button class="btn ghost">Новий світ…</button></form>
+      <p class="note">Новий світ: поточний спершу збережеться в копіях — до нього можна повернутись.</p></details>`;
+  const est = v => { const x = mcEst(v); const t = x.hours < 1 ? Math.round(x.hours * 60) + ' хв' : '~' + Math.round(x.hours) + ' год';
+    $('#mcPgEst').innerHTML = `${Math.round(x.chunks).toLocaleString('uk-UA')} чанків · ~${mcGB(x.bytes)} на диску · ${t} (≈60 чанків/с на цьому ноуті)` +
+      (x.bytes > w.free - 20 * 2 ** 30 ? ' · <span style="color:var(--red)">не вистачить місця</span>' : ''); };
+  let pick = r;
+  if ($('#mcPgEst')) est(pick);
+  $$('#mcPgSize button').forEach(b => b.onclick = () => { pick = +b.dataset.r; $$('#mcPgSize button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); est(pick); });
+  if ($('#mcPgGo')) $('#mcPgGo').onclick = async () => {
+    const x = mcEst(pick);
+    if (!confirm(`Згенерувати ${MC_SIZES.find(s => s[0] === pick)[1]} блоків? Це ~${mcGB(x.bytes)} і кілька годин роботи процесора (кулер шумітиме). Можна ставити на паузу.`)) return;
+    const res = await mcAct({op: 'pregen', what: 'start', radius: pick, border: $('#mcPgBorder').checked, auto: true}, 'Генерацію запущено', $('#mcPgGo'));
+    if (res && res.ok !== false) mcWorld(true);
+  };
+  $$('#mcWorld [data-mcpg]').forEach(b => b.onclick = async () => {
+    if (b.dataset.mcpg === 'cancel' && !confirm('Скасувати генерацію? Уже згенероване лишиться.')) return;
+    await mcAct({op: 'pregen', what: b.dataset.mcpg}, null, b); mcWorld(true);
+  });
+  if ($('#mcPgAuto')) $('#mcPgAuto').onchange = e => mcAct({op: 'pregen', what: 'auto', on: e.target.checked});
+  $('#mcBorderF').onsubmit = async e => { e.preventDefault(); await mcAct({op: 'border', size: $('#mcBorder').value || 0}, 'Межу змінено'); mcWorld(true); };
+  $('#mcNewF').onsubmit = async e => {
+    e.preventDefault();
+    const word = window.prompt('Новий світ замість поточного (поточний збережеться в копіях). Щоб підтвердити, напиши НОВИЙ:');
+    if (word !== 'НОВИЙ') return;
+    await mcAct({op: 'newworld', seed: $('#mcSeed').value, confirm: word}, 'Новий світ створюється…');
+    mcWorld(true);
+  };
 }

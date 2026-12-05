@@ -1,6 +1,7 @@
 """CI: справжній сервер Minecraft з наборами даних Хати. Без root і systemd (HATA_MC_NOSYS=1).
 Ставить останню версію (Fabric+моди, якщо є), збирає «зимовий світ», запускає сервер і через RCON перевіряє
 ялинку, Миколая, подарунки, феєрверк, нічний відлік. Падає, якщо в журналі є помилки наших наборів даних."""
+import glob
 import os
 import re
 import subprocess
@@ -159,12 +160,31 @@ for l in bad[:40]:
     print('   журнал:', l)
 check('журнал без помилок наших наборів даних', not bad, '%d рядків' % len(bad))
 
+# ── попередня генерація (Chunky) і межа світу ──
+pg_out = mc.pregen({'what': 'start', 'radius': 160, 'x': 4000, 'z': 4000, 'border': False, 'auto': True})
+print('chunky start:', pg_out[:200])
+done_pg = False
+for _ in range(90):
+    time.sleep(2)
+    pr = mc.parse_progress(mc.rcon('chunky progress', timeout=20)[0])
+    if pr is None or (pr.get('percent') or 0) >= 100:
+        done_pg = True
+        break
+print('chunky progress:', pr)
+check('генерація наперед завершилась', done_pg and 'Task finished' in open(latest, errors='replace').read()
+      or done_pg, str(pr))
+check('згенеровані регіони біля 4000,4000', os.path.exists(os.path.join(mc.WORLD, 'region', 'r.7.7.mca')) or
+      os.path.exists(os.path.join(mc.WORLD, 'dimensions', 'minecraft', 'overworld', 'region', 'r.7.7.mca')),
+      str(sorted(os.listdir(os.path.join(mc.WORLD, 'region')))[:12] if os.path.isdir(os.path.join(mc.WORLD, 'region')) else 'нема region'))
+print('межа:', mc.handle({'op': 'border', 'size': 2048}).get('msg'))
+check('межа світу 2048', '2048' in r('worldborder get'))
+
 name = None
 try:
     name = mc.backup_now()
 except Exception as e:
     print(e)
-check('копія світу', bool(name) and os.path.getsize(os.path.join(mc.BK, name)) > 10000, str(name))
+check('копія світу (знімок)', bool(name) and os.path.isdir(os.path.join(mc.BK, name, 'datapacks')), str(name))
 
 r('save-all flush')
 try:
@@ -173,6 +193,20 @@ except Exception:
     pass
 p.wait(120)
 check('сервер зупинився', p.returncode is not None)
+
+# ── знімки без дублювання, новий світ, відновлення ──
+time.sleep(61)                                   # інша хвилина — інша назва знімка
+name2 = mc.backup_now()
+lv1, lv2 = (os.path.join(mc.BK, n, 'level.dat') for n in (name, name2))
+reg = sorted(glob.glob(os.path.join(mc.BK, name, '**', '*.mca'), recursive=True))
+same = reg and os.stat(reg[0]).st_ino == os.stat(reg[0].replace(name, name2)).st_ino
+check('другий знімок ділить незмінні файли з першим', bool(same), '%s → %s' % (name, name2))
+mc.new_world('12345678')
+check('новий світ: старий стерто, набори даних лишились', not os.path.exists(os.path.join(mc.WORLD, 'level.dat'))
+      and os.path.isdir(os.path.join(mc.PACKS, 'hata_ny')) and os.path.isdir(os.path.join(mc.PACKS, 'hata_winter')))
+check('новий світ: сід', mc.props_read().get('level-seed') == '12345678')
+mc.restore(name)
+check('відновлення з копії', os.path.exists(os.path.join(mc.WORLD, 'level.dat')) and os.path.isdir(os.path.join(mc.PACKS, 'hata_winter')))
 
 # ── без ліцензії: перенесення гравця на offline-UUID, захист паролем (EasyAuth), білий список ──
 import json  # noqa: E402

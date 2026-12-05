@@ -48,6 +48,12 @@ try:
         pg.fill('#mcOpNick', 'Kent_123'); pg.click('#mcOpF button'); pg.wait_for_timeout(1200)
         if 'Kent_123' not in pg.inner_text('#mcPlayers'):
             fails.append('адмін за ніком не з\'явився')
+        pg.wait_for_selector('#mcPgGo', timeout=10000)
+        pg.click('#mcPgSize button[data-r="5000"]'); pg.click('#mcPgGo'); pg.wait_for_timeout(1500)
+        if not pg.query_selector('[data-mcpg=cancel]'):
+            fails.append('генерація світу не запустилась у панелі')
+        if os.environ.get('SHOT'):
+            pg.locator('#mcWorldW').screenshot(path=os.environ['SHOT'])
         if errs:
             fails.append('помилки JS: %s' % errs)
         b.close()

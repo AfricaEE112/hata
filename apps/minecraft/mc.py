@@ -48,7 +48,8 @@ MODRINTH = 'https://api.modrinth.com/v2/project/%s/version'
 MODS = [('lithium', 'Lithium'), ('ferrite-core', 'FerriteCore'),  # лише серверні — клієнтам нічого ставити:
         ('tree-harvester', 'Tree Harvester'),                      # дерево падає цілком від сокири
         ('snow-under-trees', 'Snow Under Trees'),                  # сніг і під деревами (у зимовому світі — скрізь)
-        ('skinrestorer', 'Skin Restorer')]                         # скіни й без ліцензії: /skin set …
+        ('skinrestorer', 'Skin Restorer'),                         # скіни й без ліцензії: /skin set …
+        ('chunky', 'Chunky')]                                      # наперед згенерувати світ (панель → «світ»)
 AUTH = 'easyauth'           # без ліцензії: пароль на нік (/register, /login), інакше будь-хто зайде під чужим ніком
 NICK = re.compile(r'^[A-Za-z0-9_]{3,16}$')
 NOT_LAND = ('ocean', 'nether', 'soul_sand', 'crimson', 'warped', 'basalt', 'end', 'the_void')
@@ -759,23 +760,51 @@ def mem_used():
 # ───────────────────────── копії світу ─────────────────────────
 
 def backups():
+    """Копії світу: знімки-теки (rsync з жорсткими посиланнями — незмінні файли не займають місця вдруге, а для
+    наперед згенерованого світу на десятки ГБ інакше не вийде) і старі архіви .tar.gz."""
     out = []
-    for f in sorted(glob.glob(os.path.join(BK, 'world-*.tar.gz')), reverse=True):
-        out.append({'name': os.path.basename(f), 'size': os.path.getsize(f), 'at': int(os.path.getmtime(f))})
+    for f in sorted(glob.glob(os.path.join(BK, 'world-*')), reverse=True):
+        if f.endswith('.part'):
+            continue
+        out.append({'name': os.path.basename(f), 'size': os.path.getsize(f) if os.path.isfile(f) else None,
+                    'at': int(os.path.getmtime(f)), 'snap': os.path.isdir(f)})
     return out
 
 
-def backup_now():
+def dir_size(path):
+    total = 0
+    for root, _, files in os.walk(path):
+        for fn in files:
+            try:
+                total += os.lstat(os.path.join(root, fn)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def backup_now(tag=''):
     if not os.path.isdir(WORLD):
         _fail('Світу ще немає')
+    if not shutil.which('rsync'):
+        if G and not NOSYS:
+            G.ensure_pkgs('rsync')
+        else:
+            _fail('Немає rsync')
+    os.makedirs(BK, exist_ok=True)
     on = active()
     if on:
-        rcon('save-off', 'save-all flush', timeout=60)
+        rcon('save-off', 'save-all flush', timeout=120)
+    name = 'world-%s%s' % (datetime.datetime.now().strftime('%Y%m%d-%H%M'), tag)
+    path = os.path.join(BK, name)
     try:
-        name = 'world-%s.tar.gz' % datetime.datetime.now().strftime('%Y%m%d-%H%M')
-        path = os.path.join(BK, name)
-        with tarfile.open(path + '.part', 'w:gz', compresslevel=6) as t:
-            t.add(WORLD, arcname='world', filter=lambda i: None if i.name.endswith('session.lock') else i)
+        last = next((b for b in backups() if b['snap']), None)
+        cmd = ['rsync', '-a', '--delete', '--exclude', 'session.lock']
+        if last:
+            cmd.append('--link-dest=' + os.path.join(BK, last['name']))
+        r = run(cmd + [WORLD + '/', path + '.part/'], 7200)
+        if r.returncode:
+            shutil.rmtree(path + '.part', ignore_errors=True)
+            _fail('Копія не вдалась: %s' % (r.stdout or '')[-300:])
         os.replace(path + '.part', path)
     finally:
         if on:
@@ -783,11 +812,178 @@ def backup_now():
                 rcon('save-on')
             except Exception:
                 pass
-    for old in backups()[KEEP_BK:]:
-        os.remove(os.path.join(BK, old['name']))
+    keep = 0
+    for old in backups():
+        keep += 1
+        if keep > KEEP_BK:
+            p = os.path.join(BK, old['name'])
+            shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
     if not NOSYS:
-        run(['chown', '%s:%s' % (USER, USER), path], 10)
+        run(['chown', '-R', '%s:%s' % (USER, USER), path], 600)
     return name
+
+
+def restore(name):
+    """Повернути світ з копії. Поточний світ перед цим теж зберігається копією («…-before-restore»)."""
+    src = os.path.join(BK, os.path.basename(name or ''))
+    if not name or not os.path.exists(src):
+        _fail('Немає такої копії')
+    was = active()
+    if os.path.isdir(WORLD):
+        backup_now('-before-restore')
+    stop_quiet()
+    packs = _save_packs()
+    shutil.rmtree(WORLD, ignore_errors=True)
+    if os.path.isdir(src):
+        r = run(['rsync', '-a', src + '/', WORLD + '/'], 7200)
+        if r.returncode:
+            _fail('Не вдалося відновити: %s' % (r.stdout or '')[-300:])
+    else:
+        with tarfile.open(src) as t:
+            t.extractall(SRV, filter='data')
+    _restore_packs(packs)
+    chown()
+    if was:
+        run(['systemctl', 'start', UNIT], 120)
+
+
+def _save_packs():
+    """Набори даних Хати живуть у world/datapacks — при новому світі чи відновленні їх треба перенести."""
+    tmp = os.path.join(ROOT, 'packs-keep')
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    for n in ('hata_ny', 'hata_winter'):
+        if os.path.isdir(os.path.join(PACKS, n)):
+            shutil.copytree(os.path.join(PACKS, n), os.path.join(tmp, n))
+    return tmp
+
+
+def _restore_packs(tmp):
+    os.makedirs(PACKS, exist_ok=True)
+    for n in os.listdir(tmp):
+        shutil.rmtree(os.path.join(PACKS, n), ignore_errors=True)
+        shutil.copytree(os.path.join(tmp, n), os.path.join(PACKS, n))
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+def new_world(seed=''):
+    """Новий світ: старий — у копію, світ стирається, сервер генерує новий (з нашими наборами даних, тим самим режимом зими)."""
+    seed = str(seed or '').strip()[:64]
+    if os.path.isdir(WORLD):
+        backup_now('-old')
+    was = active()
+    stop_quiet()
+    packs = _save_packs()
+    shutil.rmtree(WORLD, ignore_errors=True)
+    _restore_packs(packs)
+    props_write({'level-seed': seed})
+    st = state()
+    st.pop('pregen', None)
+    save(st)
+    chown()
+    if was:
+        run(['systemctl', 'start', UNIT], 120)
+
+
+# ───────────────────────── світ: межа й попередня генерація (Chunky) ─────────────────────────
+KB_PER_CHUNK = 9           # з досвіду: ~8–12 КБ на чанк у файлах регіонів
+
+
+def world_info():
+    out = {'size': dir_size(WORLD) if os.path.isdir(WORLD) else 0, 'free': shutil.disk_usage(ROOT).free,
+           'seed': props_read().get('level-seed') or None, 'chunky': any('chunky' in f.lower() for f in os.listdir(os.path.join(SRV, 'mods')))
+           if os.path.isdir(os.path.join(SRV, 'mods')) else False}
+    if active():
+        try:
+            sd, wb, pr = rcon('seed', 'worldborder get', 'chunky progress' if out['chunky'] else 'list', timeout=15)
+            m = re.search(r'\[(-?\d+)\]', sd)
+            out['seed'] = m.group(1) if m else out['seed']
+            m = re.search(r'([\d.]+) block', wb)
+            out['border'] = float(m.group(1)) if m else None
+            out['pregen'] = parse_progress(pr) if out['chunky'] else None
+        except Exception:
+            pass
+    st = state()
+    out['pregenCfg'] = st.get('pregen')
+    return out
+
+
+def parse_progress(txt):
+    """«chunky progress» → {percent, done, eta, rate} або None (нема задачі)."""
+    if not txt or re.search(r'No tasks|no task', txt, re.I):
+        return None
+    m = re.search(r'([\d.]+)%', txt)
+    p = {'percent': float(m.group(1)) if m else None, 'text': re.sub(r'\s+', ' ', re.sub(r'§.', '', txt)).strip()[:300]}
+    m = re.search(r'Processed:?\s*([\d,]+)', txt)
+    p['done'] = int(m.group(1).replace(',', '')) if m else None
+    m = re.search(r'ETA:?\s*([\d:]+)', txt)
+    p['eta'] = m.group(1) if m else None
+    m = re.search(r'Rate:?\s*([\d.]+)', txt)
+    p['rate'] = float(m.group(1)) if m else None
+    return p
+
+
+def pregen(a):
+    what = a.get('what')
+    if what == 'start':
+        try:
+            r = int(a.get('radius'))
+        except (TypeError, ValueError):
+            _fail('Розмір — число блоків')
+        if not 256 <= r <= 30000:
+            _fail('Радіус — від 256 до 30 000 блоків')
+        cx, cz = int(a.get('x') or 0), int(a.get('z') or 0)
+        need = (2 * r // 16 + 1) ** 2 * KB_PER_CHUNK * 1024
+        free = shutil.disk_usage(ROOT).free
+        if need > free - 20 * 1024 ** 3:
+            _fail('Не вистачить місця: треба ~%d ГБ, вільно %d ГБ (лишаю 20 ГБ запасу)' % (need // 1024 ** 3, free // 1024 ** 3))
+        cmds = ['chunky world minecraft:overworld', 'chunky shape square', 'chunky center %d %d' % (cx, cz), 'chunky radius %d' % r]
+        if a.get('border'):
+            cmds += ['worldborder center %d %d' % (cx, cz), 'worldborder set %d' % (2 * r)]
+        rcon(*cmds, timeout=30)
+        out = rcon('chunky start', timeout=30)[0]
+        if re.search(r'confirm', out, re.I):
+            out = rcon('chunky confirm', timeout=30)[0]
+        st = state()
+        st['pregen'] = {'radius': r, 'x': cx, 'z': cz, 'auto': bool(a.get('auto', True)), 'at': int(time.time()), 'byHata': False}
+        save(st)
+        return out
+    if what in ('pause', 'continue', 'cancel'):
+        out = rcon('chunky %s' % what, timeout=30)[0]
+        if what == 'cancel' and re.search(r'confirm', out, re.I):
+            out = rcon('chunky confirm', timeout=30)[0]
+        st = state()
+        if st.get('pregen'):
+            st['pregen']['byHata'] = False
+            if what == 'cancel':
+                st.pop('pregen')
+            save(st)
+        return out
+    if what == 'auto':
+        st = state()
+        if st.get('pregen'):
+            st['pregen']['auto'] = bool(a.get('on'))
+            save(st)
+        return 'ok'
+    _fail('Невідома дія генерації')
+
+
+def pregen_tick():
+    """Генерація навантажує процесор — поки хтось грає, ставимо на паузу (якщо так обрано), коли всі вийшли — продовжуємо."""
+    st = state()
+    pg = st.get('pregen')
+    if not pg or not pg.get('auto'):
+        return
+    online = (players() or {}).get('online') or 0
+    if online and not pg.get('byHata'):
+        out = rcon('chunky pause', timeout=30)[0]
+        if not re.search(r'No tasks|no task', out, re.I):
+            pg['byHata'] = True
+            save(st)
+    elif not online and pg.get('byHata'):
+        rcon('chunky continue', timeout=30)
+        pg['byHata'] = False
+        save(st)
 
 
 # ───────────────────────── доступ ззовні ─────────────────────────
@@ -1121,6 +1317,8 @@ def tick(now=None):
                 maybe_event(t, st)
         if st.get('pending_ops') and t.second % 10 == 0:
             apply_pending_ops()
+        if st.get('pregen') and t.second % 30 == 5:
+            pregen_tick()
         if st.get('backups', True) and t.hour == 5 and t.minute == 0 and key('bk') not in DONE:
             DONE.add(key('bk'))
             backup_now()
@@ -1330,6 +1528,28 @@ def handle(a):
     if op == 'backup':
         name = backup_now()
         return dict(status(), msg='Копію збережено: ' + name)
+    if op == 'world':
+        return world_info()
+    if op == 'pregen':
+        return dict(world_info(), msg=pregen(a))
+    if op == 'border':
+        try:
+            size = int(a.get('size'))
+        except (TypeError, ValueError):
+            _fail('Розмір межі — число блоків')
+        if size <= 0:
+            return dict(world_info(), msg=rcon('worldborder set 59999968')[0])
+        if not 128 <= size <= 200000:
+            _fail('Межа — від 128 до 200 000 блоків')
+        return dict(world_info(), msg=rcon('worldborder center %d %d' % (int(a.get('x') or 0), int(a.get('z') or 0)), 'worldborder set %d' % size)[1])
+    if op == 'restore':
+        restore(a.get('name'))
+        return dict(status(), msg='Світ відновлено')
+    if op == 'newworld':
+        if a.get('confirm') != 'НОВИЙ':
+            _fail('Підтверди словом НОВИЙ')
+        new_world(a.get('seed'))
+        return dict(status(), msg='Новий світ — старий збережено в копіях')
     if op == 'upnp':
         return upnp()
     if op == 'check':

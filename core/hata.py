@@ -150,6 +150,17 @@ def demo_mc(req):
             m['backupsOn'] = bool(req['backups'])
     if op == 'events':
         m['events'] = bool(req.get('on'))
+    if op in ('world', 'pregen', 'border'):
+        if op == 'pregen' and req.get('what') == 'start':
+            m['pg'] = {'radius': req.get('radius'), 'auto': True, 'at': time.time()}
+        if op == 'pregen' and req.get('what') == 'cancel':
+            m.pop('pg', None)
+        pg = m.get('pg')
+        pct = min(100.0, (time.time() - pg['at']) * 2) if pg else None
+        return {'ok': True, 'size': 3 * 2 ** 30, 'free': 380 * 2 ** 30, 'seed': '-4172144997902289642', 'chunky': True, 'border': 59999968.0,
+                'pregenCfg': pg, 'pregen': {'percent': pct, 'rate': 64.0, 'eta': '7:41:10', 'done': 1000} if pg else None, 'msg': 'ok'}
+    if op in ('restore', 'newworld'):
+        return dict(m, ok=True, msg='ok')
     if op == 'op' and req.get('on') and req.get('nick') not in m['ops']:
         m['ops'].append(req.get('nick'))
         return dict(m, ok=True, msg='%s — адмін' % req.get('nick'))
@@ -1140,7 +1151,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             op = str(d.get('op') or '')
             if op in ('status', 'versions') or not re.match(r'^[a-z]{2,12}$', op):
                 return self.json({'ok': False, 'error': 'Невідома дія'})
-            return self.json(gazda(dict(d, do='mc'), 900 if op in ('backup', 'upnp', 'winter', 'restart', 'stop', 'settings', 'offline', 'op') else 120))
+            return self.json(gazda(dict(d, do='mc'), 900 if op in ('backup', 'upnp', 'winter', 'restart', 'stop', 'settings', 'offline', 'op', 'restore', 'newworld', 'pregen', 'world') else 120))
         if p == '/api/share':
             if d.get('op') == 'enable':
                 pw = str(d.get('password') or '')
