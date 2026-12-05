@@ -43,7 +43,10 @@ jobs:
           cat "$LOCALAPPDATA/HataMinecraft/update.log" || true
           cat "$LOCALAPPDATA/HataMinecraft/crash.log" 2>/dev/null || true
           python apps/minecraft/installer/ci_check.py "$RUNNER_TEMP/mc2"
-          timeout 120 ./apps/minecraft/installer/dist/HataMinecraft.exe --uninstall --dot "$RUNNER_TEMP/mc2"
+          rm -f "$LOCALAPPDATA/HataMinecraft/crash.log"
+          timeout 120 ./apps/minecraft/installer/dist/HataMinecraft.exe --uninstall --dot "$RUNNER_TEMP/mc2" || echo "код $?"
+          cat "$LOCALAPPDATA/HataMinecraft/crash.log" 2>/dev/null || true
+          ls -la "$RUNNER_TEMP/mc2" "$RUNNER_TEMP/mc2/hata" 2>&1 | head -20
           test ! -d "$RUNNER_TEMP/mc2/hata" && echo "видалення OK"
       - name: Опублікувати (реліз mc-installer)
         if: github.ref == 'refs/heads/main'
