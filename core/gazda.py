@@ -717,6 +717,8 @@ TUNED = {}        # sda → (серійник, чи прийняв диск ко
 PINGED = {}       # sda → коли востаннє «торкались»
 TOUCHED = {}      # sda → скільки секторів прочитали ми самі (ТО не рахує це чужою роботою)
 LC_HIST = {}      # пристрій → [(час, паркувань головок)] за останні ~2 год — щоб бачити, чи паркування вщухло
+SLEEP_CHECK = 90  # через скільки секунд після команди сну перевірити, чи диск справді заснув
+SLEEP_IGNORED = {}  # sda → серійник: міст відповів «ок» на команду сну, але диск крутиться далі (JMS578 у MAIWO)
 
 
 def lc_note(dev, s):
@@ -909,6 +911,7 @@ def smart_woke(dev):
         c['state'] = 'active'
         c.pop('by', None)
         c.pop('by_min', None)
+        c.pop('check_at', None)
 
 
 def disk_care(now):
@@ -927,14 +930,25 @@ def disk_care(now):
             DISK_IO[kname] = st = [io, now, False]
             smart_woke(dev)
         cache = SMART.get(dev) or {}
-        slept = cache.get('state') == 'standby' and cache.get('by') == 'hata'   # приспали ми й ніхто не звертався —
-        if not d['loop'] and not slept and now - cache.get('at', 0) > SMART_EVERY:  # не питаємо: деякі мости від цього будять диск
+        check = cache.get('check_at')       # після нашої команди сну ще не перевірили, чи диск справді заснув
+        # приспали ми, перевірили, що спить, і ніхто не звертався — не питаємо: деякі мости від цього будять диск
+        slept = cache.get('state') == 'standby' and cache.get('by') == 'hata' and not check
+        due = now >= check if check else now - cache.get('at', 0) > SMART_EVERY
+        if not d['loop'] and not slept and due:
             got = smart_read(dev)
             # хто приспав: Хата (запам'ятали, коли приспала) чи сам диск або док — для ТО
             by = cache.get('by') if cache.get('state') == 'standby' and cache.get('by') else 'disk'
             if got.get('state') == 'standby' and cache.get('state') not in (None, 'none'):
                 cache = dict(cache, state='standby', at=now, by=by)        # спить — лишаємо останні значення
+                cache.pop('check_at', None)
             else:
+                if check and got.get('state') not in (None, 'none'):
+                    # міст сказав «ок», а диск крутиться: команда до диска не дійшла. Не вдаємо, що спить,
+                    # і більше не командуємо — приспить власний таймер доку, якщо він є
+                    if SLEEP_IGNORED.get(kname) != d['serial']:
+                        print('gazda: диск %s не заснув за командою — міст її не передає; чекаю власного таймера доку'
+                              % '/'.join(d['names']), flush=True)
+                    SLEEP_IGNORED[kname] = d['serial']
                 cache = dict(got, at=now, **({'by': by} if got.get('state') == 'standby' else {}))
                 lc_note(dev, cache)
             SMART[dev] = cache
@@ -961,13 +975,16 @@ def disk_care(now):
                     print('gazda: не вдалося торкнутись диска %s: %s' % (dev, e), flush=True)
                     KEEPER_SAID[dev] = str(e)
         if mins > 0 and not ai and not st[2] and now - st[1] >= mins * 60:
+            st[2] = True                  # далі не «торкаємось» — диск може заснути
+            if SLEEP_IGNORED.get(kname) == d['serial']:
+                continue                  # команду цей міст ігнорує — лишаємо сон таймеру доку
             r = run(['smartctl', '-s', 'standby,now', dev], 30)
             if r.returncode & 3:
                 r = run(['smartctl', '-d', 'sat', '-s', 'standby,now', dev], 30)
-            st[2] = True
             if not r.returncode & 3:
-                SMART.setdefault(dev, {}).update(state='standby', by='hata', by_min=mins)
-                print('gazda: диск %s заснув після %d хв без роботи' % ('/'.join(d['names']), mins), flush=True)
+                # «спить» лише після перевірки: міст може відповісти «ок», не передавши команду диску
+                SMART.setdefault(dev, {}).update(state='standby', by='hata', by_min=mins, check_at=now + SLEEP_CHECK)
+                print('gazda: диск %s — команда сну після %d хв без роботи' % ('/'.join(d['names']), mins), flush=True)
 
 
 def do_disk_health(a):
@@ -1031,7 +1048,7 @@ def do_disk_health(a):
             sm['lc_rate'] = lc_rate(d['dev'])
         tuned = TUNED.get(d['kname'])
         out.append(dict(d, smart=sm, sleep=sleep_mode(sleep, d), tuned=tuned[1] if tuned else None,
-                        idle=int(now - io[1]) if io else None, sleepable=d['rot'] and not d['system'] and not d['loop'],
+                        idle=int(now - io[1]) if io else None, sleepable=d['rot'] and not d['system'] and not d['loop'], sleep_ignored=SLEEP_IGNORED.get(d['kname']) == d['serial'],
                         usage={n: usage(os.path.join(DISKS, n)) for n in d['names'] if n != 'система'}))
     out.sort(key=lambda d: (not d['system'], d['names']))
     import guard

@@ -891,7 +891,7 @@ class Collector:
                     'bridge': {'port': usb[0], 'speed': usb[1], 'name': usb[2]} if usb else None}
             self.disk_meta[did] = dict(self.disk_meta.get(did) or {}, **meta)
             pre = 'disk.%s.' % did
-            asleep = sm.get('state') == 'standby'
+            asleep = sm.get('state') == 'standby' and not sm.get('check_at')   # після команди сну — лише коли перевірили
             known = sm.get('state') in ('active', 'standby')      # SMART недоступний — про сон нічого не знаємо
             if not sm and did in (self.state.get('awake') or {}):  # gazda щойно запустилась і ще не прочитала SMART — стан як був
                 asleep, known = not self.state['awake'][did], True
@@ -987,7 +987,7 @@ class Collector:
                 if dt_ms is not None and dt:
                     busy = min(1.0, max(0.0, dt_ms / (dt * 1000)))
             sleep_w, idle_w, max_w = DISK_W[cls]
-            w = sleep_w if sm.get('state') == 'standby' else idle_w + (max_w - idle_w) * busy
+            w = sleep_w if sm.get('state') == 'standby' and not sm.get('check_at') else idle_w + (max_w - idle_w) * busy
             if cls == '2.5':
                 bus += w
             else:
