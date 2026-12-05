@@ -180,13 +180,28 @@ def ghost_fs(path):
     return {'fs': real[0]['type'], 'uuid': real[0].get('uuid') or '', 'label': real[0].get('label') or '', 'left': left}
 
 
+def by_id(path):
+    """Стабільне посилання на розділ за ідентифікатором диска (/dev/disk/by-id/…-part1). udev робить його з WWN чи
+    серійного номера, навіть коли не розібрався з файловою системою (by-uuid і by-partuuid тоді немає)."""
+    real = os.path.realpath(path)
+    try:
+        names = os.listdir('/dev/disk/by-id')
+    except OSError:
+        return None
+    hits = [n for n in names if os.path.realpath('/dev/disk/by-id/' + n) == real]
+    hits.sort(key=lambda n: (not n.startswith('wwn-'), not n.startswith(('ata-', 'usb-', 'scsi-')), n))
+    return hits[0] if hits else None
+
+
 def fstab_src(line):
-    """(ключ, шлях пристрою) з рядка fstab Хати: UUID=… або PARTUUID=… (розділи зі старими мітками ZFS)."""
+    """(ключ, шлях пристрою) з рядка fstab Хати: UUID=… або /dev/disk/by-id/… (розділи зі старими мітками ZFS)."""
     src = line.split()[0]
     if src.startswith('UUID='):
         return src[5:], '/dev/disk/by-uuid/' + src[5:]
     if src.startswith('PARTUUID='):
         return src[9:], '/dev/disk/by-partuuid/' + src[9:]
+    if src.startswith('/dev/disk/by-id/'):
+        return src[16:], src
     return None, None
 
 
@@ -205,17 +220,18 @@ def do_disks(_):
         model = full_model(d.get('name') or '', d.get('model'))
         for p in (d.get('children') or [d]):
             fs, uuid, label, ghost, key = p.get('fstype'), p.get('uuid') or '', p.get('label') or '', None, None
-            if not fs and p.get('type') == 'part' and p.get('partuuid') and not p.get('children'):
+            if not fs and p.get('type') == 'part' and not p.get('children'):
                 ghost = ghost_fs(p.get('path'))
-                if ghost:
-                    fs, uuid, label, key = ghost['fs'], ghost['uuid'] or p['partuuid'], ghost['label'], p['partuuid']
+                bid = by_id(p.get('path')) if ghost else None
+                if ghost and bid:
+                    fs, uuid, label, key = ghost['fs'], ghost['uuid'] or bid, ghost['label'], bid
             if not fs or fs in ('swap', 'LVM2_member', 'crypto_LUKS', 'squashfs', 'zfs_member', 'linux_raid_member'):
                 continue
             system = p.get('path') == sysdev or (p.get('mountpoint') or '') in ('/', '/boot', '/boot/efi')
             out.append({'dev': p.get('path'), 'size': p.get('size'), 'fs': fs, 'label': label,
                         'uuid': uuid, 'mountpoint': p.get('mountpoint') or '', 'model': model,
                         'usb': d.get('tran') == 'usb', 'system': system, 'name': ours.get(key or uuid),
-                        **({'partuuid': key, 'ghost': ghost['left']} if key else {})})
+                        **({'byid': key, 'ghost': ghost['left']} if key else {})})
     return {'disks': out}
 
 
@@ -236,8 +252,8 @@ def do_mount(a):
     if disk['system']:
         raise Fail('Це системний диск, його не підключаємо як диск з даними')
     point = os.path.join(DISKS, name)
-    # розділ зі старими мітками ZFS/RAID: blkid не дає UUID і udev не робить by-uuid → у fstab за PARTUUID і з явним типом
-    src = 'PARTUUID=%s' % disk['partuuid'] if disk.get('partuuid') else 'UUID=%s' % uuid
+    # розділ зі старими мітками ZFS/RAID: udev не робить by-uuid/by-partuuid → у fstab за /dev/disk/by-id/… і з явним типом
+    src = '/dev/disk/by-id/%s' % disk['byid'] if disk.get('byid') else 'UUID=%s' % uuid
     with LOCK:
         for l in read(FSTAB).splitlines():
             if l.endswith(FSTAB_MARK) and f' {point} ' in l and not l.startswith(src + ' '):
@@ -251,7 +267,7 @@ def do_mount(a):
             opts, fstype = f'nofail,x-systemd.device-timeout=10s,{uidgid},umask=022', fs
         else:
             opts, fstype = 'nofail,x-systemd.device-timeout=10s,noatime', 'auto'
-        if fstype == 'auto' and disk.get('partuuid'):
+        if fstype == 'auto' and disk.get('byid'):
             fstype = disk['fs']                  # тут без явного типу mount не впорається (кілька підписів)
         lines.append(f'{src} {point} {fstype} {opts} 0 2 {FSTAB_MARK}')
         with open(FSTAB + '.hata-tmp', 'w') as f:
