@@ -198,8 +198,10 @@ check('сервер зупинився', p.returncode is not None)
 time.sleep(61)                                   # інша хвилина — інша назва знімка
 name2 = mc.backup_now()
 lv1, lv2 = (os.path.join(mc.BK, n, 'level.dat') for n in (name, name2))
-reg = sorted(glob.glob(os.path.join(mc.BK, name, '**', '*.mca'), recursive=True))
-same = reg and os.stat(reg[0]).st_ino == os.stat(reg[0].replace(name, name2)).st_ino
+files = [f for f in glob.glob(os.path.join(mc.BK, name, '**', '*'), recursive=True) if os.path.isfile(f)]
+shared = [f for f in files if os.path.exists(f.replace(name, name2)) and os.stat(f).st_ino == os.stat(f.replace(name, name2)).st_ino]
+print('знімки: файлів %d, спільних (не займають місця вдруге) %d' % (len(files), len(shared)))
+same = len(shared) >= max(1, len(files) // 4)
 check('другий знімок ділить незмінні файли з першим', bool(same), '%s → %s' % (name, name2))
 mc.new_world('12345678')
 check('новий світ: старий стерто, набори даних лишились', not os.path.exists(os.path.join(mc.WORLD, 'level.dat'))
