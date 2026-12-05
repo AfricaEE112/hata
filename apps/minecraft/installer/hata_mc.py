@@ -327,7 +327,10 @@ def autostart(on, exe=None):
     if not WIN:
         return
     import winreg
-    key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Run', 0, winreg.KEY_SET_VALUE)
+    try:
+        key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Run', 0, winreg.KEY_SET_VALUE)
+    except OSError:
+        return
     try:
         if on:
             winreg.SetValueEx(key, 'HataMinecraft', 0, winreg.REG_SZ, '"%s" --quiet' % exe)
