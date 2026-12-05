@@ -279,6 +279,9 @@ def demo_gazda(req):
             st.set_meta('limits', health.DEFAULT_LIMITS if req.get('reset') else dict(cur, **health.clean_limits(req.get('limits'))))
             req = dict(req, op='limits')
         try:
+            if req.get('op') == 'set_energy':
+                st.set_meta('energy', health.energy_set(st.meta('energy'), req, st))
+                req = dict(req, op='energy')
             return dict(ok=True, **health.handle(st, req))
         except ValueError as e:
             return {'ok': False, 'error': str(e)}
@@ -1155,6 +1158,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.json(bk_save(d))
             return self.json({'ok': False, 'error': 'Невідома дія'})
         if p == '/api/health':
+            if d.get('op') == 'set_energy':
+                return self.json(gazda({'do': 'health', 'op': 'set_energy', 'tariff': d.get('tariff'), 'meter_w': d.get('meter_w'),
+                                        'reset_calib': bool(d.get('reset_calib'))}, 60))
             if d.get('op') != 'set_limits':
                 return self.json({'ok': False, 'error': 'Невідома дія'})
             return self.json(gazda({'do': 'health', 'op': 'set_limits', 'limits': d.get('limits') or {}, 'reset': bool(d.get('reset'))}, 30))

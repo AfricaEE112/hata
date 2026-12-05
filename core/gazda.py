@@ -1008,7 +1008,7 @@ KEEPER_SAID = {}
 
 
 def do_health(a):
-    """ТО: зведення, графіки, події, таблиця за період, пороги, експорт (core/health.py)."""
+    """ТО: зведення, графіки, події, таблиця за період, пороги, експорт, енергія (core/health.py)."""
     import health
     if HEALTH is None:
         raise Fail('ТО ще запускається — спробуй за хвилину')
@@ -1022,6 +1022,15 @@ def do_health(a):
                 st['health_limits'] = dict(st.get('health_limits') or {}, **health.clean_limits(a.get('limits')))
             save_state(st)
         op = 'limits'
+    if op == 'set_energy':           # тариф і звірка з ватметром
+        with LOCK:
+            st = load_state()
+            try:
+                st['energy'] = health.energy_set(st.get('energy'), a, HEALTH)
+            except ValueError as e:
+                raise Fail(str(e))
+            save_state(st)
+        op = 'energy'
     try:
         return health.handle(HEALTH, dict(a, op=op), sys.modules[__name__])
     except ValueError as e:

@@ -1835,7 +1835,7 @@ function bindHouseKey() {
 // gazda щохвилини збирає датчики ноутбука, диски, мережу, живлення й події (core/health.py).
 // Тут: що погіршується, графіки, таблиця за період (по кожному диску й системі), хто будить диски, події, пороги, експорт.
 const TO = {range: localStorage.getItem('hata_torange') || '7d', group: localStorage.getItem('hata_togroup') || 'heat', evf: 'imp',
-  sum: null, table: null, keys: null, ser: null, ev: null, lim: null, at: 0, showLim: false};
+  sum: null, table: null, keys: null, ser: null, ev: null, lim: null, en: null, at: 0, showLim: false, enSet: false};
 let toTimer;
 const TRANGES = [['6h', '6 год'], ['24h', 'доба'], ['7d', 'тиждень'], ['30d', 'місяць'], ['90d', '3 міс'], ['1y', 'рік']];
 const trName = () => (TRANGES.find(r => r[0] === TO.range) || ['', ''])[1];
@@ -1853,10 +1853,11 @@ function tName(k) {
   if (k.startsWith('disk.')) { const [, id, m] = k.split('.'); const d = (TO.keys && TO.keys.disks || {})[id] || {}; return (d.names || [id]).join(' · ') + ({temp: '', awake: '', busy: '', io: '', load_cycles: '', used: ''}[m] ?? ' ' + m); }
   return ({'cpu.load': 'процесор', 'mem.used': 'пам’ять', 'swap.used': 'swap', 'cpu.w': 'процесор', 'bat.w': 'з батареї', 'cpu.freq': 'частота',
     'bat.pct': 'заряд', 'bat.health': 'ємність від заводської', 'net.rx': '↓ отримано', 'net.tx': '↑ відправлено', 'net.ping': 'пінг', 'wifi.signal': 'сигнал Wi-Fi',
-    'vb.queue': 'у черзі', 'log.err': 'помилки', 'boost': 'режим продуктивності'})[k] || k;
+    'vb.queue': 'у черзі', 'log.err': 'помилки', 'boost': 'режим продуктивності',
+    'pw.total': 'усе разом', 'pw.laptop': 'ноутбук', 'pw.disks': 'диски й док', 'pw.fan': 'кулер доку'})[k] || k;
 }
 const tUnit = k => /temp$|^t\./.test(k) ? '°C' : k.startsWith('fan.') ? 'об/хв' : /^(cpu\.load|mem\.used|swap\.used|bat\.pct|bat\.health)$|\.(busy|used|awake)$/.test(k) ? '%'
-  : /\.w$/.test(k) ? 'Вт' : k === 'cpu.freq' ? 'МГц' : k === 'net.ping' ? 'мс' : k === 'wifi.signal' ? 'дБм' : /^net\.(rx|tx)$|\.io$/.test(k) ? 'Б/с' : '';
+  : /\.w$|^pw\./.test(k) ? 'Вт' : k === 'cpu.freq' ? 'МГц' : k === 'net.ping' ? 'мс' : k === 'wifi.signal' ? 'дБм' : /^net\.(rx|tx)$|\.io$/.test(k) ? 'Б/с' : '';
 const tFmt = (v, k) => v == null ? '—' : /^net\.(rx|tx)$|\.io$/.test(k) ? short(v) + '/с' : Math.abs(v) >= 100 || k.startsWith('fan.') ? nf(v) : nf(v, 1);
 
 // Групи графіків. Для кожного диска — окремі: температура, сон, паркування головок, навантаження.
@@ -1864,7 +1865,8 @@ function toGroups() {
   const ks = (TO.keys && TO.keys.keys) || [], has = k => ks.includes(k), pre = p => ks.filter(k => k.startsWith(p));
   const g = [
     ['heat', 'тепло', ['cpu.temp', ...pre('t.')].filter(has)], ['fans', 'кулери', pre('fan.')], ['load', 'навантаження', ['cpu.load', 'mem.used', 'swap.used'].filter(has)],
-    ['watt', 'споживання', ['cpu.w', 'bat.w'].filter(has)], ['freq', 'частота', ['cpu.freq'].filter(has)], ['bat', 'батарея', ['bat.pct', 'bat.health'].filter(has)],
+    ['power', 'з розетки', ['pw.total', 'pw.laptop', 'pw.disks', 'pw.fan'].filter(has)],
+    ['watt', 'процесор і батарея', ['cpu.w', 'bat.w'].filter(has)], ['freq', 'частота', ['cpu.freq'].filter(has)], ['bat', 'батарея', ['bat.pct', 'bat.health'].filter(has)],
     ['net', 'трафік', ['net.rx', 'net.tx'].filter(has)], ['ping', 'пінг', ['net.ping'].filter(has)], ['wifi', 'Wi-Fi', ['wifi.signal'].filter(has)]];
   const dm = (TO.keys && TO.keys.disks) || {};
   const dids = Object.keys(dm).filter(id => ks.some(k => k.startsWith(`disk.${id}.`))).sort((a, b) => (dm[a].system ? 1 : 0) - (dm[b].system ? 1 : 0));
@@ -1906,10 +1908,10 @@ async function toLoad(all) {
   if (!$('#toBody')) return;
   if (!document.hidden) {
     const q = op => api(`/api/health?op=${op}&range=${TO.range}`);
-    const [sum, table, keys, ev, lim] = await Promise.all([q('summary'), q('table'), all || !TO.keys ? q('keys') : null, q('events&limit=3000'), TO.lim ? null : q('limits')]);
+    const [sum, table, keys, ev, lim, en] = await Promise.all([q('summary'), q('table'), all || !TO.keys ? q('keys') : null, q('events&limit=3000'), TO.lim ? null : q('limits'), q('energy')]);
     if (!$('#toBody')) return;
     if (sum.ok === false) { $('#toBody').innerHTML = win('то', `<p class="err">${esc(sum.error)}</p>`, {c: 'red'}); toTimer = setTimeout(() => toLoad(true), 30000); return; }
-    TO.sum = sum; TO.table = table; TO.ev = ev; if (keys) TO.keys = keys; if (lim) TO.lim = lim;
+    TO.sum = sum; TO.table = table; TO.ev = ev; TO.en = en; if (keys) TO.keys = keys; if (lim) TO.lim = lim;
     const groups = toGroups();
     if (!groups.find(g => g[0] === TO.group) && groups.length) TO.group = groups[0][0];
     await toSeries();
@@ -1928,6 +1930,7 @@ function drawTO() {
   if (!box) return;
   if (!$('#toSum')) {
     box.innerHTML = `<div class="cols">${win('стан', '', {n: '⁵', id: 'toSum', cls: 'w2'})}${win('період', '', {c: 'vio', id: 'toCtl'})}</div>
+      ${win('енергія', '', {c: 'yel', id: 'toEn'})}
       ${win('графіки', '<div id="toChips"></div><div class="hchart" id="toChart"></div><div class="hlegend" id="toLeg"></div>', {c: 'acc', id: 'toGraph'})}
       ${win('диски за період', '', {c: 'yel', id: 'toDisks'})}
       <div class="cols">${win('система за період', '', {c: 'vio', id: 'toSys', cls: 'w2'})}${win('події', '', {c: 'red', id: 'toEv'})}</div>
@@ -1936,6 +1939,7 @@ function drawTO() {
   const set = (sel, html, bind) => { const b = $(sel); if (b && b.dataset.html !== html) { b.innerHTML = html; b.dataset.html = html; bind && bind(); } };
   set('#toSum .wbody', toSumHTML());
   set('#toCtl .wbody', toCtlHTML(), bindToCtl);
+  if (!$('#toEn input:focus')) set('#toEn .wbody', toEnHTML(), bindToEn);
   set('#toChips', toChipsHTML(), bindToChips);
   toChart();
   set('#toDisks .wbody', toDisksHTML());
@@ -1962,6 +1966,60 @@ function toSumHTML() {
   const since = s.since ? `Дані збираються з ${new Date(s.since * 1000).toLocaleDateString('uk-UA', {day: 'numeric', month: 'long'})}.` : '';
   return head + list + (facts.length ? `<dl class="kv" style="margin-top:14px">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : '') +
     `<p class="note">${since} Цифри в «системі» й «дисках» — за ${trName()}.</p>`;
+}
+
+// Енергія: модель споживання від розетки (ноутбук, диски з доком, кулер доку), кВт·год і гривні за тарифом.
+const EN_PARTS = [['laptop', 'ноутбук', 'acc'], ['disks', 'диски й док', 'yel'], ['fan', 'кулер доку', 'vio']];
+function toEnHTML() {
+  const E = TO.en;
+  if (!E || E.ok === false) return `<p class="note">${esc(E && E.error || 'Рахую…')}</p>`;
+  const kw = v => v == null ? '—' : nf(v, v < 10 ? 2 : 1);
+  const uah = v => v == null ? '—' : nf(v * E.tariff, v * E.tariff < 100 ? 1 : 0) + ' ₴';
+  const mon = t => new Date(t * 1000).toLocaleDateString('uk-UA', {month: 'long'});
+  const N = E.now || {}, tot = N.total || 0;
+  if (E.since == null) return `<p class="note">Заміри ще не почались — модель рахує раз на хвилину, перші цифри з’являться за хвилину-дві.</p>`;
+  const tiles = [
+    ['зараз', N.total != null ? `${nf(N.total, 0)} Вт` : '—', N.total != null ? `≈ ${kw(N.total * 24 / 1000)} кВт·год за добу` : 'немає свіжого заміру'],
+    ['сьогодні', `${kw(E.today)} кВт·год`, uah(E.today)],
+    [`${mon(E.month_start)}, поки що`, `${kw(E.month)} кВт·год`, uah(E.month)],
+    [`прогноз на ${mon(E.month_start)}`, E.forecast != null ? `≈ ${kw(E.forecast)} кВт·год` : '—', E.forecast != null ? '≈ ' + uah(E.forecast) : 'ще мало даних'],
+  ];
+  const bar = tot ? `<div class="en-bar" aria-hidden="true">${EN_PARTS.map(([k, , c]) => N[k] ? `<i style="width:${(N[k] / tot * 100).toFixed(1)}%;background:var(--${c})"></i>` : '').join('')}</div>
+    <div class="en-leg">${EN_PARTS.map(([k, l, c]) => `<span><i style="background:var(--${c})"></i>${l} ${nf(N[k], 1)} Вт</span>`).join('')}</div>` : '';
+  const days = E.days || [], mx = Math.max(0.001, ...days.map(d => d[1]));
+  const dayTitle = d => `${new Date(d[0] * 1000).toLocaleDateString('uk-UA', {day: 'numeric', month: 'long'})}: ${kw(d[1])} кВт·год · ${uah(d[1])} (ноутбук ${kw(d[2])}, диски й док ${kw(d[3])}, кулер ${kw(d[4])})`;
+  const chart = days.length > 1 ? `<p class="note" style="margin:16px 0 0">По днях, кВт·год (останні ${days.length} ${pl(days.length, 'день', 'дні', 'днів')}; до ${kw(mx)} за добу):</p>
+    <div class="en-days">${days.map(d => `<div class="d" title="${esc(dayTitle(d))}">${EN_PARTS.map(([, , c], i) => `<i style="height:${(d[i + 2] / mx * 100).toFixed(1)}%;background:var(--${c})"></i>`).join('')}</div>`).join('')}</div>
+    <div class="en-dlab">${days.map((d, i) => `<span>${(days.length - 1 - i) % 5 === 0 ? new Date(d[0] * 1000).getDate() : ''}</span>`).join('')}</div>` : '';
+  const months = (E.months || []).slice(1);
+  const ml = months.length ? `<dl class="kv" style="margin-top:14px">${months.map(([t, v]) => `<dt>${mon(t)}</dt><dd>${kw(v)} кВт·год · ${uah(v)}${E.since > t ? ' <span class="note">(дані не за весь місяць)</span>' : ''}</dd>`).join('')}</dl>` : '';
+  const cal = E.calib_at ? `звірено з ватметром ${new Date(E.calib_at * 1000).toLocaleDateString('uk-UA')}: розетка ${nf(E.meter_w, 1)} Вт, модель ${nf(E.model_w, 1)} Вт → поправка ×${nf(E.calib, 2)}`
+    : 'ще не звірено з ватметром — точність ±20–30 %';
+  const since = E.since > E.month_start ? ` Дані збираються з ${new Date(E.since * 1000).toLocaleDateString('uk-UA', {day: 'numeric', month: 'long'})}, тож цифри за ${mon(E.month_start)} — не за весь місяць.` : '';
+  const set = TO.enSet ? `<div class="dk-form en-set">
+      <div><label class="f" for="enTariff">тариф, ₴ за кВт·год</label><input id="enTariff" type="number" step="0.01" min="0.1" max="50" value="${E.tariff}"></div>
+      <div><label class="f" for="enMeter">ватметр у розетці показує, Вт</label><input id="enMeter" type="number" step="0.1" min="1" max="2000" placeholder="напр. 38"></div>
+    </div>
+    <div class="acts"><button class="btn primary" id="enSave">Зберегти</button>${E.calib_at ? '<button class="btn ghost" id="enReset">Скинути звірку</button>' : ''}</div>
+    <p class="note">Звірка: увімкни ноутбук, док і зарядку кулера через розетку-ватметр, подивись покази, коли диски працюють, і впиши число. Хата порівняє його з моделлю за останні 5 хв і далі множитиме всі цифри на поправку.</p>` : '';
+  return `<div class="en-tiles">${tiles.map(([k, v, sub]) => `<div><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="s">${esc(sub)}</div></div>`).join('')}</div>
+    ${bar}${chart}${ml}
+    <p class="note" style="margin-top:14px">Оцінка за моделлю: процесор міряється точно, диски — за станом «спить / працює», решта — типові значення блоків живлення. Тариф ${nf(E.tariff, 2)} ₴; ${cal}.${since}${E.yesterday ? ` Учора — ${kw(E.yesterday)} кВт·год · ${uah(E.yesterday)}.` : ''}</p>
+    <div class="acts"><button class="btn ghost" id="enSetBtn">${TO.enSet ? 'Сховати налаштування' : 'Тариф і звірка з ватметром'}</button></div>${set}`;
+}
+function bindToEn() {
+  const box = () => { const b = $('#toEn .wbody'); if (b) delete b.dataset.html; };
+  $('#enSetBtn').onclick = () => { TO.enSet = !TO.enSet; box(); drawTO(); };
+  const send = async (body, msg) => {
+    const r = await api('/api/health', Object.assign({op: 'set_energy'}, body));
+    if (r.ok === false) return toast(r.error);
+    TO.en = r; toast(msg); box(); drawTO();
+  };
+  $('#enSave') && ($('#enSave').onclick = () => {
+    const meter = $('#enMeter').value.trim();
+    send({tariff: $('#enTariff').value, meter_w: meter || null}, meter ? 'Звірено з ватметром' : 'Тариф збережено');
+  });
+  $('#enReset') && ($('#enReset').onclick = () => send({reset_calib: true}, 'Звірку скинуто — знову чиста модель'));
 }
 
 function toCtlHTML() {
