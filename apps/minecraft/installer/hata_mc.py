@@ -17,6 +17,7 @@ import os
 import shutil
 import ssl
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -24,7 +25,7 @@ import traceback
 import urllib.parse
 import urllib.request
 
-VERSION = 3
+VERSION = 4
 EXE_URL = 'https://github.com/AfricaEE112/hata/releases/download/mc-installer/HataMinecraft.exe'
 PACK_URLS = ['https://raw.githubusercontent.com/AfricaEE112/hata/main/apps/minecraft/pack.json',
              'https://cdn.jsdelivr.net/gh/AfricaEE112/hata@main/apps/minecraft/pack.json']
@@ -393,8 +394,10 @@ def keep_self():
 
 
 def self_update(pack, argv):
-    """pack.json каже, що потрібен новіший інсталятор → качаємо його, підміняємо себе й перезапускаємось.
-    Windows не дає перезаписати запущений .exe, але дає перейменувати — старий стає .old і прибирається потім."""
+    """pack.json каже, що потрібен новіший інсталятор → качаємо його поруч (HataMinecraft-new.exe) і передаємо йому
+    роботу. Свій файл не чіпаємо: однофайловий .exe читає власні модулі зі свого файла під час роботи, і підміна
+    на ходу ламала його («Error -3 while decompressing data» у v2). Новий сам дочекається, поки старий закриється,
+    стане на його місце й запуститься звідти."""
     if not getattr(sys, 'frozen', False) or int(pack.get('installer') or 0) <= VERSION:
         return False
     me = sys.executable
@@ -402,25 +405,38 @@ def self_update(pack, argv):
     data = http(EXE_URL, 300)
     if len(data) < 1000000:
         raise RuntimeError('Завантажений інсталятор підозріло малий')
-    old = me + '.old'
-    try:
-        os.remove(old)
-    except OSError:
-        pass
-    os.replace(me, old)
-    with open(me, 'wb') as f:
+    new = os.path.join(os.path.dirname(me), 'HataMinecraft-new.exe')
+    with open(new, 'wb') as f:
         f.write(data)
-    import subprocess
-    subprocess.Popen([me] + list(argv), close_fds=True)
+    subprocess.Popen([new, '--finish-update', me] + list(argv), close_fds=True)
+    return True
+
+
+def finish_update(target, argv):
+    """Ми — свіжий HataMinecraft-new.exe: чекаємо, поки старий закриється, копіюємо себе на його місце й запускаємо."""
+    for _ in range(60):
+        try:
+            if os.path.exists(target):
+                os.replace(target, target + '.old')
+            shutil.copy2(sys.executable, target)
+            break
+        except OSError:
+            time.sleep(1)
+    else:
+        return False
+    subprocess.Popen([target] + list(argv), close_fds=True)
     return True
 
 
 def clean_old():
     if getattr(sys, 'frozen', False):
-        try:
-            os.remove(sys.executable + '.old')
-        except OSError:
-            pass
+        me = sys.executable
+        for f in (me + '.old', os.path.join(os.path.dirname(me), 'HataMinecraft-new.exe')):
+            if os.path.abspath(f).lower() != os.path.abspath(me).lower():
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
 
 
 # ───────────────────────── синхронізація ─────────────────────────
@@ -554,8 +570,8 @@ def gui(dot):
 
     def do_install():
         if self_update(load_pack(), []):
-            log('Новий інсталятор запущено — це вікно закриється.')
-            root.after(1500, root.destroy)
+            log('Новий інсталятор завантажено — це вікно закриється, відкриється нове. Натисни там кнопку ще раз.')
+            root.after(1200, lambda: os._exit(0))
             return
         r = sync(dot)
         exe = keep_self()
@@ -588,6 +604,10 @@ def main(argv):
         dot = argv[argv.index('--dot') + 1]
     if '--pack' in argv:
         pack_file = argv[argv.index('--pack') + 1]
+    if '--finish-update' in argv:
+        i = argv.index('--finish-update')
+        target, rest = argv[i + 1], argv[:i] + argv[i + 2:]
+        return 0 if finish_update(target, rest) else 1
     dot = dot or default_dot()
     clean_old()
     if '--uninstall' in argv:
