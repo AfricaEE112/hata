@@ -255,7 +255,8 @@ function mcBindLive() {
     mcAct({op: 'wlmode', on: wlOn.checked}, wlOn.checked ? 'Пускаю лише гравців зі списку' : 'Список вимкнено — заходять усі');
   };
   const wn = $('#mcWinNote');
-  if (wn) wn.textContent = s.winter && s.packs && !s.packs.some(x => x.includes('hata_winter'))
+  const ms = MC.st;
+  if (wn) wn.textContent = ms.winter && ms.packs && !ms.packs.some(x => x.includes('hata_winter'))
     ? 'Зимовий світ ще не діє на сервері — перезапусти сервер, тоді замість дощу піде сніг.' : '';
   const off = $('#mcOff');
   if (off) off.onchange = async () => {

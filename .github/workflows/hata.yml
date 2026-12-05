@@ -62,6 +62,9 @@ jobs:
       - name: Go through the setup wizard
         run: python core/ci/wizard.py hata-out
 
+      - name: Minecraft page (demo, JS and forms)
+        run: python apps/minecraft/tests/ui_demo.py
+
       - name: After setup
         if: always()
         run: |
