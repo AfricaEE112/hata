@@ -2,9 +2,22 @@
  "name": "Хата",
  "minecraft": "26.3",
  "fabric_loader": null,
- "server": {"name": "Хата ❄", "address": ""},
- "mods": ["sodium", "iris", "ferrite-core"],
- "resourcepacks": ["default-style-christmas-pack", "christmas-mobs", "christmas-chests-all-year"],
- "shaderpacks": ["complementary-reimagined"],
+ "server": {
+  "name": "Хата ❄",
+  "address": "dismissed-shreveport.tun.ply.gg"
+ },
+ "mods": [
+  "sodium",
+  "iris",
+  "ferrite-core"
+ ],
+ "resourcepacks": [
+  "default-style-christmas-pack",
+  "christmas-mobs",
+  "christmas-chests-all-year"
+ ],
+ "shaderpacks": [
+  "complementary-reimagined"
+ ],
  "notes": "Клієнтська збірка для друзів. Міняєш тут → інсталятор у гравців підтягне сам. minecraft має збігатися з версією сервера Хати."
 }
