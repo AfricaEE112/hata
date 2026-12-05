@@ -1,0 +1,51 @@
+name: Хата — інсталятор Minecraft
+
+on:
+  push:
+    branches: [main]
+    paths: ['apps/minecraft/installer/**', 'apps/minecraft/pack.json', '.github/workflows/mc-installer.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Збірка з pack.json цього коміту
+        shell: bash
+        run: |
+          python apps/minecraft/installer/hata_mc.py --cli --dot "$RUNNER_TEMP/mc" --pack apps/minecraft/pack.json
+          python apps/minecraft/installer/ci_check.py "$RUNNER_TEMP/mc"
+          echo "--- вдруге (нічого не качає) ---"
+          python apps/minecraft/installer/hata_mc.py --cli --dot "$RUNNER_TEMP/mc" --pack apps/minecraft/pack.json
+      - name: .exe
+        shell: bash
+        run: |
+          pip install pyinstaller==6.*
+          cd apps/minecraft/installer
+          pyinstaller --onefile --windowed --name HataMinecraft hata_mc.py
+          ls -la dist
+      - name: .exe працює (тихий режим)
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/mc2"
+          ./apps/minecraft/installer/dist/HataMinecraft.exe --quiet --dot "$RUNNER_TEMP/mc2" --pack apps/minecraft/pack.json || true
+          cat "$LOCALAPPDATA/HataMinecraft/update.log" | tail -5
+          python apps/minecraft/installer/ci_check.py "$RUNNER_TEMP/mc2"
+          ./apps/minecraft/installer/dist/HataMinecraft.exe --uninstall --dot "$RUNNER_TEMP/mc2"
+          test ! -d "$RUNNER_TEMP/mc2/hata" && echo "видалення OK"
+      - name: Опублікувати (реліз mc-installer)
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view mc-installer >/dev/null 2>&1 || gh release create mc-installer --title "Хата Minecraft — інсталятор" --notes "Інсталятор клієнтської збірки для сервера Хати (Windows). Оновлює збірку сам." --latest=false
+          gh release upload mc-installer apps/minecraft/installer/dist/HataMinecraft.exe --clobber
