@@ -114,7 +114,7 @@ dc = r('data get entity @e[type=minecraft:zombie,tag=hata.grinch,limit=1] equipm
 check('Грінч у зеленому', '3381555' in dc, dc)
 hp = r('data get entity @e[type=minecraft:zombie,tag=hata.grinch,limit=1] Health')
 check('Грінч на 40 HP', '40' in hp, hp)
-check('сніжки в списку', 'snizhky' in r('scoreboard objectives list'))
+check('сніжки в списку', 'Сніжки' in r('scoreboard objectives list'))
 ny = r('function hata:ny')
 check('новорічна функція', 'Unknown' not in ny, ny)
 check('скидання подарунків', 'Unknown' not in r('scoreboard players reset * hata.got') and 'Unknown' not in r('scoreboard objectives list'))
