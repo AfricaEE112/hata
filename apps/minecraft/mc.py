@@ -1,0 +1,785 @@
+"""Сервер Minecraft для Хати: ванільний Java-сервер (Fabric лише з серверними оптимізаціями — клієнтам нічого ставити
+не треба) + новорічний набір даних (ялинка, Святий Миколай, щоденні подарунки, відлік і феєрверк опівночі) + за бажанням
+«зимовий світ» (сніг і лід у всіх біомах суходолу).
+
+Працює всередині gazda (root): ставить Java й сервер, пише налаштування, керує службою hata-mc і говорить із сервером
+через RCON лише на 127.0.0.1. Сам сервер іде під окремим користувачем hata-mc у пісочниці systemd — бо його порт
+відкритий назовні для друзів.
+
+CI (minecraft.yml) кличе prepare() без root і systemd: HATA_MC_ROOT, HATA_MC_NOSYS=1, HATA_MC_JAVA."""
+import datetime
+import glob
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import struct
+import subprocess
+import tarfile
+import threading
+import time
+import urllib.request
+import zipfile
+
+APP = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.environ.get('HATA_MC_ROOT', '/var/lib/hata-mc')
+SRV = os.path.join(ROOT, 'server')
+WORLD = os.path.join(SRV, 'world')
+PACKS = os.path.join(WORLD, 'datapacks')
+OFF = os.path.join(ROOT, 'packs-off')        # вимкнені набори даних (зимовий світ вимикається лише з перезапуском)
+BK = os.path.join(ROOT, 'backups')
+STATE = os.path.join(ROOT, 'hata.json')
+ENVF = os.path.join(ROOT, 'env')
+NOSYS = os.environ.get('HATA_MC_NOSYS') == '1'
+USER = 'hata-mc'
+UNIT = 'hata-mc.service'
+PORT = 25565
+RCON_PORT = 25575
+UA = 'Hata/1.0 (github.com/AfricaEE112/hata; home server)'
+MANIFEST = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
+FABRIC = 'https://meta.fabricmc.net/v2/versions'
+MODRINTH = 'https://api.modrinth.com/v2/project/%s/version'
+MODS = [('lithium', 'Lithium'), ('ferrite-core', 'FerriteCore')]     # лише серверні: швидше й менше пам'яті, гра та сама
+NICK = re.compile(r'^[A-Za-z0-9_]{3,16}$')
+NOT_LAND = ('ocean', 'nether', 'soul_sand', 'crimson', 'warped', 'basalt', 'end', 'the_void')
+KEEP_BK = 7
+
+G = None                     # модуль gazda (ensure_pkgs, run, Fail, LOCK)
+JOB = {'state': 'idle', 'step': '', 'error': '', 'log': []}
+JOB_LOCK = threading.Lock()
+
+
+class Fail(Exception):
+    pass
+
+
+def _fail(msg):
+    raise (G.Fail if G else Fail)(msg)
+
+
+def run(cmd, timeout=60, check=False, cwd=None):
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout, cwd=cwd)
+    if check and r.returncode:
+        _fail('Команда не вдалась: %s\n%s' % (' '.join(cmd[:3]), (r.stdout or '')[-600:]))
+    return r
+
+
+# ───────────────────────── стан ─────────────────────────
+
+def state():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save(st):
+    os.makedirs(ROOT, exist_ok=True)
+    with open(STATE + '.tmp', 'w') as f:
+        json.dump(st, f, ensure_ascii=False, indent=1)
+    os.chmod(STATE + '.tmp', 0o600)          # тут пароль RCON — лише root
+    os.replace(STATE + '.tmp', STATE)
+
+
+def step(text):
+    JOB['step'] = text
+    JOB['log'].append(text)
+    print('mc:', text, flush=True)
+
+
+# ───────────────────────── мережа ─────────────────────────
+
+def http(url, timeout=60):
+    req = urllib.request.Request(url, headers={'User-Agent': UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def get_json(url, timeout=30):
+    return json.loads(http(url, timeout))
+
+
+def download(url, dest, sha1=None, sha512=None):
+    data = http(url, 600)
+    if sha1 and hashlib.sha1(data).hexdigest() != sha1:
+        _fail('Завантажений файл пошкоджений (не та контрольна сума): ' + os.path.basename(dest))
+    if sha512 and hashlib.sha512(data).hexdigest() != sha512:
+        _fail('Завантажений файл пошкоджений (не та контрольна сума): ' + os.path.basename(dest))
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest + '.part', 'wb') as f:
+        f.write(data)
+    os.replace(dest + '.part', dest)
+
+
+def releases(n=12):
+    m = get_json(MANIFEST)
+    vs = [v for v in m['versions'] if v['type'] == 'release'][:n]
+    return {'latest': m['latest']['release'], 'versions': [v['id'] for v in vs], '_urls': {v['id']: v['url'] for v in vs}}
+
+
+# ───────────────────────── Java ─────────────────────────
+
+def java_bin(major):
+    env = os.environ.get('HATA_MC_JAVA')
+    if env:
+        return env
+    for p in sorted(glob.glob('/usr/lib/jvm/*/bin/java')):
+        if re.search(r'(java|jdk|jre)-?%d\b' % major, p) or ('-%d-' % major) in p:
+            return p
+    return None
+
+
+def ensure_java(major):
+    j = java_bin(major)
+    if j:
+        return j
+    if NOSYS or not G:
+        _fail('Немає Java %d (HATA_MC_JAVA)' % major)
+    step('Ставлю Java %d (openjdk-%d-jre-headless)…' % (major, major))
+    G.ensure_pkgs('openjdk-%d-jre-headless' % major)
+    j = java_bin(major)
+    if not j:
+        _fail('Java %d встановилась, але не знайшов її в /usr/lib/jvm' % major)
+    return j
+
+
+# ───────────────────────── набори даних ─────────────────────────
+
+def pack_formats(jar):
+    """Формат наборів даних цієї версії — з version.json усередині server.jar (у bundler-jar — і всередині вкладеного)."""
+    def from_zip(z):
+        if 'version.json' in z.namelist():
+            return json.loads(z.read('version.json')).get('pack_version')
+        for n in z.namelist():
+            if n.startswith('META-INF/versions/') and n.endswith('.jar'):
+                with zipfile.ZipFile(io.BytesIO(z.read(n))) as inner:
+                    r = from_zip(inner)
+                    if r:
+                        return r
+        return None
+    with zipfile.ZipFile(jar) as z:
+        pv = from_zip(z)
+    if isinstance(pv, int):
+        return pv, 0
+    if not pv:
+        _fail('Не знайшов формат наборів даних у server.jar')
+    if 'data_major' in pv:
+        return int(pv['data_major']), int(pv.get('data_minor', 0))
+    return int(pv['data']), 0
+
+
+def mcmeta(desc, fmt):
+    major, minor = fmt
+    if major >= 82:                              # 1.21.9+: min_format / max_format
+        pack = {'description': desc, 'min_format': [major, minor], 'max_format': [major, minor]}
+    else:
+        pack = {'description': desc, 'pack_format': major}
+    return json.dumps({'pack': pack}, ensure_ascii=False, indent=1)
+
+
+def install_ny(fmt):
+    """Новорічний набір даних з apps/minecraft/datapack/hata_ny (функції, подарунки) — завжди свіжа копія."""
+    src = os.path.join(APP, 'datapack', 'hata_ny')
+    on = not os.path.isdir(os.path.join(OFF, 'hata_ny'))
+    dst = os.path.join(PACKS if on else OFF, 'hata_ny')
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(src, dst)
+    with open(os.path.join(dst, 'pack.mcmeta'), 'w') as f:
+        f.write(mcmeta('Хата: Новий рік — ялинка, Миколай, подарунки, феєрверк', fmt))
+
+
+def build_winter(java, jar, fmt):
+    """«Зимовий світ»: беремо справжні описи біомів цієї версії (генератор даних з server.jar) і робимо суходіл холодним —
+    сніг замість дощу, сніговий покрив і лід на озерах і річках у нових чанках. Океани не чіпаємо."""
+    work = os.path.join(ROOT, 'gen')
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    step('Генерую описи біомів (1–3 хв)…')
+    r = run([java, '-Xmx1G', '-DbundlerMainClass=net.minecraft.data.Main', '-jar', jar, '--server', '--output', 'out'],
+            900, cwd=work)
+    files = glob.glob(os.path.join(work, 'out', '**', 'worldgen', 'biome', '*.json'), recursive=True)
+    if not files:
+        _fail('Генератор даних не дав описів біомів:\n' + (r.stdout or '')[-500:])
+    dst = os.path.join(OFF if os.path.isdir(os.path.join(OFF, 'hata_winter')) else PACKS, 'hata_winter')
+    shutil.rmtree(dst, ignore_errors=True)
+    out = os.path.join(dst, 'data', 'minecraft', 'worldgen', 'biome')
+    os.makedirs(out)
+    n = 0
+    for f in files:
+        name = os.path.basename(f)[:-5]
+        if any(k in name for k in NOT_LAND):
+            continue
+        with open(f) as fh:
+            b = json.load(fh)
+        if 'temperature' not in b:
+            continue
+        b['temperature'] = min(float(b['temperature']), 0.0)
+        b['has_precipitation'] = True
+        b.pop('temperature_modifier', None)
+        with open(os.path.join(out, name + '.json'), 'w') as fh:
+            json.dump(b, fh, indent=1)
+        n += 1
+    with open(os.path.join(dst, 'pack.mcmeta'), 'w') as f:
+        f.write(mcmeta('Хата: зимовий світ — сніг і лід на суходолі (%d біомів)' % n, fmt))
+    shutil.rmtree(work, ignore_errors=True)
+    return n
+
+
+# ───────────────────────── налаштування ─────────────────────────
+
+PROPS = {
+    'motd': '\\u00a7b\\u2744 \\u00a7fХата \\u00a7b\\u2744 \\u00a77з Новим роком!',
+    'difficulty': 'normal', 'max-players': '10', 'view-distance': '8', 'simulation-distance': '6',
+    'white-list': 'true', 'enforce-whitelist': 'true', 'online-mode': 'true', 'pvp': 'true',
+    'enable-rcon': 'true', 'rcon.port': str(RCON_PORT), 'server-port': str(PORT),
+    'spawn-protection': '0', 'sync-chunk-writes': 'false', 'enable-command-block': 'false',
+}
+EDITABLE = {'motd', 'difficulty', 'max-players', 'view-distance', 'pvp', 'gamemode'}
+
+
+def props_read():
+    out = {}
+    try:
+        with open(os.path.join(SRV, 'server.properties'), encoding='utf-8') as f:
+            for line in f:
+                if '=' in line and not line.startswith('#'):
+                    k, v = line.rstrip('\n').split('=', 1)
+                    out[k] = v
+    except OSError:
+        pass
+    return out
+
+
+def props_write(upd):
+    p = props_read()
+    p.update(upd)
+    with open(os.path.join(SRV, 'server.properties') + '.tmp', 'w', encoding='utf-8') as f:
+        f.write('# Записано Хатою (панель → майнкрафт). Ручні зміни лишаються, поки їх не змінять у панелі.\n')
+        for k in sorted(p):
+            f.write('%s=%s\n' % (k, p[k]))
+    os.replace(os.path.join(SRV, 'server.properties') + '.tmp', os.path.join(SRV, 'server.properties'))
+
+
+def default_xmx():
+    try:
+        kb = int(open('/proc/meminfo').read().split()[1])
+    except (OSError, ValueError, IndexError):
+        kb = 8 << 20
+    gb = kb / (1 << 20)
+    return '2G' if gb < 10 else '4G' if gb < 20 else '6G'
+
+
+def write_env(st):
+    with open(ENVF, 'w') as f:
+        f.write('JAVA=%s\nXMX=%s\nJAR=%s\n' % (st['java'], st.get('xmx') or default_xmx(), st['jar']))
+
+
+def chown():
+    if NOSYS:
+        return
+    run(['chown', '-R', '%s:%s' % (USER, USER), SRV, BK], 300)
+
+
+def ensure_user():
+    if NOSYS:
+        return
+    if run(['id', '-u', USER], 10).returncode:
+        run(['useradd', '--system', '--home-dir', ROOT, '--no-create-home', '--shell', '/usr/sbin/nologin', USER], 30, check=True)
+
+
+# ───────────────────────── встановлення ─────────────────────────
+
+def prepare(version=None, winter=True, xmx=None):
+    """Все, крім служби: Java, server.jar, Fabric і моди (якщо є під цю версію), набори даних, налаштування."""
+    os.makedirs(PACKS, exist_ok=True)
+    os.makedirs(BK, exist_ok=True)
+    st = state()
+    step('Дивлюсь версії Minecraft…')
+    rel = releases(40)
+    version = version or rel['latest']
+    if version not in rel['_urls']:
+        _fail('Невідома версія Minecraft: %s' % version)
+    vj = get_json(rel['_urls'][version])
+    major = int((vj.get('javaVersion') or {}).get('majorVersion') or 21)
+    java = ensure_java(major)
+    jar = os.path.join(SRV, 'server.jar')
+    if st.get('version') != version or not os.path.isfile(jar):
+        step('Завантажую сервер Minecraft %s…' % version)
+        d = vj['downloads']['server']
+        download(d['url'], jar, sha1=d['sha1'])
+    fmt = pack_formats(jar)
+
+    # Fabric + серверні оптимізації; якщо під цю версію ще немає — чиста ваніль.
+    launch, mods = jar, []
+    for f in glob.glob(os.path.join(SRV, 'mods', '*.jar')):
+        os.remove(f)
+    try:
+        step('Шукаю Fabric під %s…' % version)
+        loaders = get_json('%s/loader/%s' % (FABRIC, version))
+        installers = get_json('%s/installer' % FABRIC)
+        loader = next((x['loader']['version'] for x in loaders if x['loader'].get('stable')), None) or \
+            (loaders[0]['loader']['version'] if loaders else None)
+        inst = next((x['version'] for x in installers if x.get('stable')), None)
+        if loader and inst:
+            found = []
+            for slug, title in MODS:
+                q = '?game_versions=%s&loaders=%s' % (urllib.request.quote(json.dumps([version])),
+                                                       urllib.request.quote(json.dumps(['fabric'])))
+                vs = [v for v in get_json(MODRINTH % slug + q) if v.get('version_type') == 'release'] or []
+                if vs:
+                    f = next((x for x in vs[0]['files'] if x.get('primary')), vs[0]['files'][0])
+                    found.append((title, vs[0]['version_number'], f))
+            if found:                       # без жодного мода Fabric нічого не дає — тоді не ускладнюємо
+                step('Завантажую Fabric %s і %s…' % (loader, ', '.join(t for t, _, _ in found)))
+                launch = os.path.join(SRV, 'fabric-server-launch.jar')
+                download('%s/loader/%s/%s/%s/server/jar' % (FABRIC, version, loader, inst), launch)
+                for title, ver, f in found:
+                    download(f['url'], os.path.join(SRV, 'mods', f['filename']), sha512=(f.get('hashes') or {}).get('sha512'))
+                    mods.append('%s %s' % (title, ver))
+                st['fabric'] = loader
+    except Exception as e:           # Fabric — лише прискорення; без нього сервер однаково працює
+        step('Fabric не вдався (%s) — буде чиста ваніль' % str(e)[:120])
+        launch, mods = jar, []
+    if launch == jar:
+        st.pop('fabric', None)
+        for f in ('fabric-server-launch.jar',):
+            if os.path.exists(os.path.join(SRV, f)):
+                os.remove(os.path.join(SRV, f))
+
+    step('Новорічний набір даних…')
+    install_ny(fmt)
+    if winter:
+        st['winter_biomes'] = build_winter(java, jar, fmt)
+    elif os.path.isdir(os.path.join(PACKS, 'hata_winter')):
+        shutil.rmtree(os.path.join(PACKS, 'hata_winter'))
+
+    step('Налаштування сервера…')
+    with open(os.path.join(SRV, 'eula.txt'), 'w') as f:
+        f.write('# Погоджено в панелі Хати: https://aka.ms/MinecraftEULA\neula=true\n')
+    shutil.copy2(os.path.join(APP, 'server-icon.png'), os.path.join(SRV, 'server-icon.png'))
+    st['rcon_pw'] = st.get('rcon_pw') or secrets.token_urlsafe(24)
+    fresh = not os.path.exists(os.path.join(SRV, 'server.properties'))
+    upd = {'enable-rcon': 'true', 'rcon.port': str(RCON_PORT), 'rcon.password': st['rcon_pw'], 'server-port': str(PORT)}
+    props_write(dict(PROPS, **upd) if fresh else upd)
+    st.update({'version': version, 'java': java, 'java_major': major, 'jar': launch, 'mods': mods,
+               'winter': bool(winter), 'xmx': xmx or st.get('xmx') or default_xmx(), 'installed': int(time.time()),
+               'ny': st.get('ny', True), 'backups': st.get('backups', True)})
+    save(st)
+    write_env(st)
+    return st
+
+
+def install_job(a):
+    try:
+        if not a.get('eula'):
+            _fail('Потрібна згода з EULA Minecraft')
+        ensure_user()
+        stop_quiet()
+        prepare(a.get('version') or None, bool(a.get('winter', True)), a.get('xmx'))
+        chown()
+        if not NOSYS:
+            step('Запускаю сервер…')
+            if G and getattr(G, 'sync_units', None):
+                G.sync_units()
+            run(['systemctl', 'daemon-reload'], 60)
+            run(['systemctl', 'enable', '--now', UNIT], 120, check=True)
+            open_firewall()
+        JOB.update(state='done', step='Готово')
+    except Exception as e:
+        JOB.update(state='error', error=str(e)[:600])
+        print('mc: встановлення не вдалось:', repr(e), flush=True)
+
+
+def start_job(fn, *args):
+    with JOB_LOCK:
+        if JOB['state'] == 'working':
+            _fail('Вже йде встановлення чи оновлення — зачекай')
+        JOB.update(state='working', step='', error='', log=[])
+    threading.Thread(target=fn, args=args, daemon=True).start()
+
+
+def open_firewall():
+    if shutil.which('ufw') and 'Status: active' in run(['ufw', 'status'], 10).stdout:
+        run(['ufw', 'allow', '%d/tcp' % PORT], 30)
+
+
+# ───────────────────────── служба й RCON ─────────────────────────
+
+def active():
+    if NOSYS:
+        return False
+    return run(['systemctl', 'is-active', UNIT], 10).stdout.strip() == 'active'
+
+
+def stop_quiet():
+    if not NOSYS and active():
+        step('Зупиняю сервер (зберігаю світ)…')
+        run(['systemctl', 'stop', UNIT], 180)
+
+
+def rcon(*cmds, timeout=6):
+    pw = state().get('rcon_pw')
+    if not pw:
+        _fail('Сервер ще не встановлено')
+    try:
+        s = socket.create_connection(('127.0.0.1', RCON_PORT), timeout)
+    except OSError:
+        _fail('Сервер не відповідає — він запускається або зупинений')
+    s.settimeout(timeout)
+
+    def readn(n):
+        b = b''
+        while len(b) < n:
+            c = s.recv(n - len(b))
+            if not c:
+                raise OSError('rcon closed')
+            b += c
+        return b
+
+    def send(i, t, body):
+        d = struct.pack('<ii', i, t) + body.encode('utf-8') + b'\0\0'
+        s.sendall(struct.pack('<i', len(d)) + d)
+
+    def recv():
+        n = struct.unpack('<i', readn(4))[0]
+        d = readn(n)
+        return struct.unpack('<i', d[:4])[0], d[8:-2].decode('utf-8', 'replace')
+
+    try:
+        send(1, 3, pw)
+        if recv()[0] == -1:
+            _fail('RCON не прийняв пароль')
+        out = []
+        for k, c in enumerate(cmds, 2):
+            send(k, 2, c)
+            out.append(recv()[1])
+        return out
+    except OSError:
+        _fail('Сервер не відповідає — він запускається або зупинений')
+    finally:
+        s.close()
+
+
+def players():
+    try:
+        r = rcon('list')[0]
+    except Exception:
+        return None
+    m = re.search(r'(\d+)\D+(\d+).*?:\s*(.*)$', r, re.S)
+    if not m:
+        return None
+    names = [x.strip() for x in m.group(3).split(',') if x.strip()]
+    return {'online': int(m.group(1)), 'max': int(m.group(2)), 'names': names}
+
+
+def read_list(name):
+    try:
+        with open(os.path.join(SRV, name)) as f:
+            return [x.get('name') for x in json.load(f) if x.get('name')]
+    except (OSError, ValueError):
+        return []
+
+
+def tail(n=60):
+    try:
+        with open(os.path.join(SRV, 'logs', 'latest.log'), encoding='utf-8', errors='replace') as f:
+            lines = f.readlines()[-n:]
+    except OSError:
+        return []
+    return [re.sub(r'/\d+\.\d+\.\d+\.\d+:\d+', '/…', x.rstrip()) for x in lines]   # IP гравців у панель не тягнемо
+
+
+def mem_used():
+    if NOSYS:
+        return None
+    r = run(['systemctl', 'show', UNIT, '-p', 'MemoryCurrent', '--value'], 10).stdout.strip()
+    return int(r) if r.isdigit() else None
+
+
+# ───────────────────────── копії світу ─────────────────────────
+
+def backups():
+    out = []
+    for f in sorted(glob.glob(os.path.join(BK, 'world-*.tar.gz')), reverse=True):
+        out.append({'name': os.path.basename(f), 'size': os.path.getsize(f), 'at': int(os.path.getmtime(f))})
+    return out
+
+
+def backup_now():
+    if not os.path.isdir(WORLD):
+        _fail('Світу ще немає')
+    on = active()
+    if on:
+        rcon('save-off', 'save-all flush', timeout=60)
+    try:
+        name = 'world-%s.tar.gz' % datetime.datetime.now().strftime('%Y%m%d-%H%M')
+        path = os.path.join(BK, name)
+        with tarfile.open(path + '.part', 'w:gz', compresslevel=6) as t:
+            t.add(WORLD, arcname='world', filter=lambda i: None if i.name.endswith('session.lock') else i)
+        os.replace(path + '.part', path)
+    finally:
+        if on:
+            try:
+                rcon('save-on')
+            except Exception:
+                pass
+    for old in backups()[KEEP_BK:]:
+        os.remove(os.path.join(BK, old['name']))
+    if not NOSYS:
+        run(['chown', '%s:%s' % (USER, USER), path], 10)
+    return name
+
+
+# ───────────────────────── доступ ззовні ─────────────────────────
+
+def lan_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(('1.1.1.1', 53))
+        return s.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+
+def public_ip():
+    try:
+        return http('https://api.ipify.org', 10).decode().strip()
+    except Exception:
+        return None
+
+
+def cgnat(ip):
+    if not ip:
+        return None
+    a, b = [int(x) for x in ip.split('.')[:2]]
+    return a == 10 or (a == 100 and 64 <= b < 128) or (a == 172 and 16 <= b < 32) or (a == 192 and b == 168)
+
+
+def upnp():
+    G.ensure_pkgs('miniupnpc')
+    ip = lan_ip()
+    r = run(['upnpc', '-e', 'Hata Minecraft', '-a', ip, str(PORT), str(PORT), 'TCP'], 30)
+    s = run(['upnpc', '-s'], 20).stdout
+    m = re.search(r'ExternalIPAddress\s*=\s*([\d.]+)', s)
+    wan = m.group(1) if m else None
+    ok = r.returncode == 0 and 'is redirected to internal' in (r.stdout or '')
+    return {'ok': ok, 'wan': wan, 'cgnat': cgnat(wan), 'out': (r.stdout or '')[-400:]}
+
+
+def check_outside():
+    ip = public_ip()
+    if not ip:
+        _fail('Не вдалося дізнатись зовнішню адресу')
+    try:
+        j = get_json('https://api.mcsrvstat.us/3/%s:%d' % (ip, PORT), 30)
+    except Exception as e:
+        _fail('Сервіс перевірки не відповів: %s' % str(e)[:100])
+    return {'ip': ip, 'online': bool(j.get('online')), 'players': (j.get('players') or {}).get('online')}
+
+
+# ───────────────────────── свята за годинником ─────────────────────────
+DONE = set()
+
+
+def tick(now=None):
+    """Раз на секунду: відлік і феєрверк опівночі 31.12, нові подарунки щодня о 00:00, копія світу о 05:00."""
+    st = state()
+    if not st.get('version') or not active():
+        return
+    t = now or datetime.datetime.now()
+    key = lambda k: '%s-%s' % (k, t.strftime('%Y%m%d'))
+    try:
+        if st.get('ny', True) and not os.path.isdir(os.path.join(OFF, 'hata_ny')):
+            if t.month == 12 and t.day == 31 and t.hour == 23 and t.minute == 59 and t.second >= 50:
+                n = 60 - t.second
+                if key('cd%d' % n) not in DONE:
+                    DONE.add(key('cd%d' % n))
+                    rcon('title @a times 0 25 5', 'title @a title {text:"%d",color:"aqua",bold:true}' % n,
+                         'execute at @a run playsound minecraft:block.note_block.bell master @a ~ ~ ~ 1 %s' % ('2' if n <= 3 else '1'))
+            if t.month == 1 and t.day == 1 and t.hour == 0 and t.minute == 0 and key('ny') not in DONE:
+                DONE.add(key('ny'))
+                rcon('title @a times 10 100 30', 'title @a subtitle {text:"Щастя, миру й перемоги!",color:"yellow"}',
+                     'title @a title {text:"З Новим %d роком!",color:"gold",bold:true}' % t.year, 'function hata:ny')
+            if t.hour == 0 and t.minute == 0 and key('gift') not in DONE:
+                DONE.add(key('gift'))
+                rcon('scoreboard players reset * hata.got',
+                     'tellraw @a {text:"❄ Під ялинкою нові подарунки — /trigger podarunok",color:"aqua"}')
+        if st.get('backups', True) and t.hour == 5 and t.minute == 0 and key('bk') not in DONE:
+            DONE.add(key('bk'))
+            backup_now()
+    except Exception as e:
+        print('mc: свята/копія:', repr(e), flush=True)
+
+
+def loop():
+    while True:
+        time.sleep(1 - (time.time() % 1) + 0.05)
+        try:
+            tick()
+        except Exception as e:
+            print('mc: tick:', repr(e), flush=True)
+            time.sleep(30)
+
+
+def start(gazda):
+    global G
+    G = gazda
+    threading.Thread(target=loop, daemon=True).start()
+
+
+# ───────────────────────── дії з панелі ─────────────────────────
+
+def nick(a):
+    n = str(a.get('nick') or '').strip()
+    if not NICK.match(n):
+        _fail('Нік у Minecraft — 3–16 символів: латиниця, цифри, «_»')
+    return n
+
+
+def status(full=True):
+    st = state()
+    out = {'installed': bool(st.get('version')), 'job': {k: JOB[k] for k in ('state', 'step', 'error')},
+           'port': PORT, 'lan': lan_ip()}
+    if not out['installed']:
+        return out
+    on = active()
+    p = props_read()
+    out.update({'active': on, 'version': st['version'], 'mods': st.get('mods') or [], 'fabric': st.get('fabric'),
+                'xmx': st.get('xmx'), 'winter': os.path.isdir(os.path.join(PACKS, 'hata_winter')),
+                'winterBuilt': os.path.isdir(os.path.join(PACKS, 'hata_winter')) or os.path.isdir(os.path.join(OFF, 'hata_winter')),
+                'ny': not os.path.isdir(os.path.join(OFF, 'hata_ny')), 'backupsOn': st.get('backups', True),
+                'props': {k: p.get(k, '') for k in EDITABLE}, 'mem': mem_used(),
+                'whitelist': read_list('whitelist.json'), 'ops': read_list('ops.json')})
+    if full:
+        out['players'] = players() if on else None
+        out['backups'] = backups()
+        out['log'] = tail()
+    return out
+
+
+def handle(a):
+    op = a.get('op') or 'status'
+    if op == 'status':
+        return status()
+    if op == 'versions':
+        r = releases()
+        r.pop('_urls')
+        return r
+    if op == 'install':
+        start_job(install_job, a)
+        return status(False)
+    st = state()
+    if not st.get('version'):
+        _fail('Сервер ще не встановлено')
+    if op in ('start', 'stop', 'restart'):
+        run(['systemctl', op, UNIT], 180, check=True)
+        return status(False)
+    if op == 'whitelist':
+        n, on = nick(a), bool(a.get('on'))
+        r = rcon('whitelist %s %s' % ('add' if on else 'remove', n))[0]
+        if on and 'does not exist' in r:
+            _fail('Такого гравця немає в Minecraft (перевір нік; потрібен ліцензійний акаунт)')
+        return dict(status(False), msg=r)
+    if op == 'op':
+        n = nick(a)
+        r = rcon('%s %s' % ('op' if a.get('on') else 'deop', n))[0]
+        return dict(status(False), msg=r)
+    if op == 'tree':
+        n = nick(a)
+        r = rcon('execute at %s positioned ^ ^ ^4 align xyz run function hata:tree' % n)[0]
+        return {'ok': True, 'msg': r}
+    if op == 'santa':
+        n = nick(a)
+        r = rcon('execute at %s positioned ^ ^ ^3 run function hata:santa' % n)[0]
+        return {'ok': True, 'msg': r}
+    if op == 'gift':
+        n = nick(a)
+        r = rcon('execute as %s at @s run function hata:gift' % n)[0]
+        return {'ok': True, 'msg': r}
+    if op == 'snow':
+        return {'ok': True, 'msg': rcon('weather rain 12000')[0]}
+    if op == 'fireworks':
+        return {'ok': True, 'msg': rcon('execute at @a run function hata:fireworks')[0]}
+    if op == 'say':
+        text = str(a.get('text') or '').strip()[:200]
+        if not text:
+            _fail('Порожнє повідомлення')
+        return {'ok': True, 'msg': rcon('tellraw @a ' + json.dumps({'text': '[Хата] ' + text, 'color': 'yellow'}, ensure_ascii=False))[0]}
+    if op == 'cmd':
+        c = str(a.get('cmd') or '').strip().lstrip('/')[:300]
+        if not c:
+            _fail('Порожня команда')
+        if c.split()[0] == 'stop':
+            _fail('Зупиняй кнопкою «Зупинити» — тоді Хата знає, що це навмисно')
+        return {'ok': True, 'msg': rcon(c)[0]}
+    if op == 'ny':                       # новорічне: лише функції, вмикається без перезапуску
+        on, src, dst = bool(a.get('on')), os.path.join(PACKS, 'hata_ny'), os.path.join(OFF, 'hata_ny')
+        os.makedirs(OFF, exist_ok=True)
+        if on and os.path.isdir(dst):
+            shutil.move(dst, src)
+            if active():
+                rcon('reload', 'datapack enable "file/hata_ny"')
+        elif not on and os.path.isdir(src):
+            if active():
+                rcon('datapack disable "file/hata_ny"')
+            shutil.move(src, dst)
+        return status(False)
+    if op == 'winter':                   # світ генерується при старті — тут лише з перезапуском
+        on, src, dst = bool(a.get('on')), os.path.join(PACKS, 'hata_winter'), os.path.join(OFF, 'hata_winter')
+        if not (os.path.isdir(src) or os.path.isdir(dst)):
+            _fail('Зимовий світ не зібрано — встанови сервер ще раз з галочкою «зимовий світ»')
+        was = active()
+        stop_quiet()
+        os.makedirs(OFF, exist_ok=True)
+        if on and os.path.isdir(dst):
+            shutil.move(dst, src)
+        elif not on and os.path.isdir(src):
+            shutil.move(src, dst)
+        if was:
+            run(['systemctl', 'start', UNIT], 120)
+        return status(False)
+    if op == 'settings':
+        upd = {}
+        for k, v in (a.get('props') or {}).items():
+            if k not in EDITABLE:
+                continue
+            v = str(v).strip()
+            if k == 'difficulty' and v not in ('peaceful', 'easy', 'normal', 'hard'):
+                continue
+            if k == 'gamemode' and v not in ('survival', 'creative', 'adventure'):
+                continue
+            if k == 'pvp' and v not in ('true', 'false'):
+                continue
+            if k in ('max-players', 'view-distance') and not (v.isdigit() and 2 <= int(v) <= (50 if k == 'max-players' else 16)):
+                continue
+            if k == 'motd':
+                v = v[:120].replace('\n', ' ')
+            upd[k] = v
+        if a.get('xmx') in ('2G', '3G', '4G', '6G', '8G'):
+            st['xmx'] = a['xmx']
+            save(st)
+            write_env(st)
+        if 'backups' in a:
+            st['backups'] = bool(a['backups'])
+            save(st)
+        if upd:
+            props_write(upd)
+            chown()
+        if a.get('restart') and active():
+            run(['systemctl', 'restart', UNIT], 180)
+        return status(False)
+    if op == 'backup':
+        name = backup_now()
+        return dict(status(), msg='Копію збережено: ' + name)
+    if op == 'upnp':
+        return upnp()
+    if op == 'check':
+        return check_outside()
+    _fail('Невідома дія з Minecraft')
