@@ -1,0 +1,265 @@
+'use strict';
+// «Майнкрафт» у панелі Хати: ванільний сервер для своїх і друзів + новорічне (ялинка, Миколай, подарунки, феєрверк).
+// Окремий модуль (apps/minecraft/); панель вантажить цей файл і кличе mcPage(). Сервером керує gazda (mc.py).
+// Користується будівельними блоками панелі (api, win, prompt, esc, toast, $, $$, panelTop, stopPanel) з core/web/hata.js.
+
+const MC = {st: null, vers: null, timer: null, out: null, busy: false};
+
+(function mcStyle() {
+  if (document.getElementById('mcCss')) return;
+  const s = document.createElement('style');
+  s.id = 'mcCss';
+  s.textContent = `
+.mc-log{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--field);font:12px/1.55 inherit;
+  white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;color:var(--dim)}
+.mc-log b{color:var(--fg);font-weight:400}.mc-log i{color:var(--yel);font-style:normal}.mc-log u{color:var(--red);text-decoration:none}
+.mc-pl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--off)}
+.mc-pl:last-child{border-bottom:0}.mc-pl b{flex:1 1 120px;font-weight:600}
+.mc-pl .btn{min-height:32px;padding:0 10px;font-size:13px}
+.mc-chk{display:flex;gap:10px;align-items:flex-start;margin:10px 0 0;cursor:pointer}.mc-chk input{margin-top:3px}
+.mc-chk small{display:block;color:var(--dim);font-size:12px}
+.mc-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.mc-form select,.mc-in{padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--field);color:var(--fg);font:inherit;min-height:40px}
+.mc-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.mc-row .mc-in{flex:1 1 180px}
+.mc-steps{margin:10px 0 0;padding-left:18px;color:var(--dim);font-size:13px}.mc-steps li:last-child{color:var(--fg)}
+.mc-addr{font-size:15px;color:var(--acc);user-select:all}`;
+  document.head.appendChild(s);
+})();
+
+const mcBytes = b => b == null ? '—' : b >= 1 << 30 ? (b / (1 << 30)).toFixed(1).replace('.', ',') + ' ГБ' : Math.round(b / (1 << 20)) + ' МБ';
+const mcAgo = t => typeof agoText === 'function' ? agoText(t) : new Date(t * 1000).toLocaleString('uk-UA');
+const MC_DIFF = [['peaceful', 'мирна'], ['easy', 'легка'], ['normal', 'звичайна'], ['hard', 'важка']];
+const MC_MODE = [['survival', 'виживання'], ['creative', 'творчий'], ['adventure', 'пригоди']];
+
+async function mcPage() {
+  stopPanel(); fromPanel = false;
+  if (!$('.top nav a[data-mc]')) { bar.hidden = false; if (LAST) panelTop(LAST); }
+  $$('.top nav a').forEach(x => x.classList.toggle('on', x.dataset.k === '7'));
+  app.innerHTML = `<div class="wrap wide">${prompt('~/майнкрафт', 'systemctl status hata-mc')}<div id="mcBody"><p class="note"><span class="spin"></span></p></div></div>`;
+  window.scrollTo(0, 0);
+  MC.out = null;
+  await mcLoad();
+}
+
+async function mcLoad(soft) {
+  clearTimeout(MC.timer);
+  if (!$('#mcBody')) return;
+  const st = await api('/api/mc');
+  if (!$('#mcBody')) return;
+  if (st.ok === false) {
+    if (!soft) $('#mcBody').innerHTML = win('помилка', `<p class="err">${esc(st.error)}</p>`, {c: 'red'});
+  } else {
+    const was = MC.st;
+    MC.st = st;
+    if (!st.installed || st.job.state === 'working' || st.job.state === 'error' && !st.version) {
+      if (!soft || !$('#mcSetup') || st.job.state === 'working' || (was && was.job.state === 'working')) await mcSetup();
+    } else if (!soft || !$('#mcLive') || (was && was.job.state === 'working')) mcDraw();
+    else mcLive();
+  }
+  MC.timer = setTimeout(() => mcLoad(true), MC.st && MC.st.job.state === 'working' ? 2000 : 10000);
+}
+
+// ── встановлення ──
+async function mcSetup() {
+  const st = MC.st, job = st.job || {};
+  if (job.state === 'working') {
+    $('#mcBody').innerHTML = win('встановлення', `<p style="margin:0"><span class="spin"></span> ${esc(job.step || 'Починаю…')}</p>
+      <p class="note">Завантаження сервера, Java й генерація біомів — кілька хвилин. Сторінку можна закрити, Хата доробить сама.</p>`, {c: 'yel', id: 'mcSetup'});
+    return;
+  }
+  if (!MC.vers) MC.vers = await api('/api/mc?op=versions');
+  if (!$('#mcBody')) return;
+  const v = MC.vers.ok === false ? null : MC.vers;
+  const ram = LAST && LAST.mem ? LAST.mem.total : 0;
+  const rec = ram && ram < 10 * 2 ** 30 ? '2G' : ram && ram < 20 * 2 ** 30 ? '4G' : '6G';
+  $('#mcBody').innerHTML = `<div class="cols">` + win('новий сервер', `
+    <p style="margin-top:0">Ванільний Minecraft Java — друзі заходять звичайною грою, без модів. Хата додає лише невидимі оптимізації
+      (Lithium, FerriteCore: швидше й менше пам'яті) і новорічне: ялинку, Святого Миколая з подарунками, щоденний подарунок,
+      відлік і феєрверк опівночі 31 грудня.</p>
+    ${job.state === 'error' ? `<p class="err">Минулого разу не вийшло: ${esc(job.error)}</p>` : ''}
+    <div class="mc-form" style="margin-top:14px">
+      <label class="fld"><span>версія</span><select id="mcVer">${v ? v.versions.map(x => `<option ${x === v.latest ? 'selected' : ''}>${esc(x)}</option>`).join('') : '<option value="">остання</option>'}</select></label>
+      <label class="fld"><span>пам'ять серверу</span><select id="mcXmx">${['2G', '3G', '4G', '6G'].map(x => `<option value="${x}" ${x === rec ? 'selected' : ''}>${x.replace('G', ' ГБ')}</option>`).join('')}</select></label>
+    </div>
+    <label class="mc-chk"><input type="checkbox" id="mcWinter" checked><span>Зимовий світ
+      <small>Сніг замість дощу, сніговий покрив і лід на озерах на всьому суходолі (океани як були). Діє на нові ділянки світу;
+      після свят можна вимкнути — далі світ генеруватиметься звичайним.</small></span></label>
+    <label class="mc-chk"><input type="checkbox" id="mcEula"><span>Погоджуюсь з <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener">EULA Minecraft</a>
+      <small>Без цього Mojang не дозволяє запускати сервер.</small></span></label>
+    <div class="err" id="mcErr" role="alert"></div>
+    <div class="acts"><button class="btn primary" id="mcGo">Встановити сервер</button></div>
+    <p class="note">Світ лежить на системному SSD (/var/lib/hata-mc), щодня о 05:00 — копія. Пам'ять: ${ram ? `у сервера ${mcBytes(ram)}` : ''}${rec === '2G' ? ' — 2 ГБ вистачить на 3–5 гравців; після нової планки пам\'яті можна дати більше' : ''}.</p>`,
+  {c: 'acc', id: 'mcSetup', cls: 'w2'}) + `</div>`;
+  $('#mcGo').onclick = async () => {
+    if (!$('#mcEula').checked) { $('#mcErr').textContent = 'Постав галочку згоди з EULA'; return; }
+    $('#mcGo').disabled = true;
+    const r = await api('/api/mc', {op: 'install', eula: true, version: $('#mcVer').value, xmx: $('#mcXmx').value, winter: $('#mcWinter').checked});
+    if (r.ok === false) { $('#mcErr').textContent = r.error; $('#mcGo').disabled = false; return; }
+    MC.st = r; mcSetup(); clearTimeout(MC.timer); MC.timer = setTimeout(() => mcLoad(true), 1500);
+  };
+}
+
+// ── сервер встановлено ──
+function mcDraw() {
+  const s = MC.st, p = s.props || {};
+  const host = (LAST && LAST.host) || HOST;
+  $('#mcBody').innerHTML = `<div class="cols">` +
+    win('сервер', '<div id="mcLive"></div>', {c: s.active ? 'acc' : 'yel', id: 'mcSrv'}) +
+    win('як зайти', `
+      <dl class="kv"><dt>вдома</dt><dd class="mc-addr">${esc(s.lan || host + '.local')}</dd>
+        <dt>Tailscale</dt><dd class="mc-addr">${esc(host)}</dd><dt>друзям</dt><dd id="mcPub">зовнішня адреса — після перевірки</dd></dl>
+      <p class="note">Minecraft → «Мережева гра» → «Додати сервер» → адреса. Порт ${s.port} стандартний, дописувати не треба.</p>
+      <p class="note">Щоб зайшли друзі ззовні, роутер має пропускати порт ${s.port} (TCP) на цей сервер. Спершу спробуй автоматично (UPnP),
+        потім перевір. Заходять лише ніки зі списку гравців нижче.</p>
+      <div class="acts"><button class="btn" id="mcUpnp">Відкрити порт (UPnP)</button><button class="btn ghost" id="mcCheck">Перевірити ззовні</button></div>
+      <div id="mcNet" class="note" role="status"></div>`, {c: 'vio'}) +
+    win('гравці', `
+      <form class="mc-row" id="mcWlF" style="margin-top:0"><input class="mc-in" id="mcNick" placeholder="нік у Minecraft" aria-label="Нік у Minecraft" autocomplete="off" maxlength="16">
+        <button class="btn primary">Додати</button></form>
+      <div id="mcWl" style="margin-top:8px"></div>
+      <p class="note">Сервер пускає лише цих гравців (потрібна ліцензійна гра). ★ — адмін: може /gamemode, /tp тощо.</p>`, {id: 'mcPlayers'}) +
+    win('свята', `
+      <label class="mc-chk" style="margin-top:0"><input type="checkbox" id="mcNy" ${s.ny ? 'checked' : ''}><span>Новорічне
+        <small>Щоденний подарунок (/trigger podarunok, оновлюється опівночі), відлік 10…1 і феєрверк о 00:00 1 січня. Ялинку й Миколая ставиш кнопками біля гравця вгорі.</small></span></label>
+      ${s.winterBuilt ? `<label class="mc-chk"><input type="checkbox" id="mcWin" ${s.winter ? 'checked' : ''}><span>Зимовий світ
+        <small>Сніг і лід у нових ділянках. Перемикання перезапускає сервер (~30 с).</small></span></label>` : ''}
+      <div class="acts" style="margin-top:12px"><button class="btn" data-mcdo="snow">Сніг зараз</button><button class="btn" data-mcdo="fireworks">Феєрверк для всіх</button></div>
+      <form class="mc-row" id="mcSayF"><input class="mc-in" id="mcSay" placeholder="повідомлення всім у чат" aria-label="Повідомлення в чат" maxlength="200"><button class="btn">Написати</button></form>`, {c: 'red'}) +
+    win('налаштування', `
+      <div class="mc-form">
+        <label class="fld" style="grid-column:1/-1"><span>назва в списку серверів (MOTD)</span><input id="mcMotd" value="${esc(p.motd || '')}" maxlength="120"></label>
+        <label class="fld"><span>складність</span><select id="mcDiff">${MC_DIFF.map(([k, l]) => `<option value="${k}" ${p.difficulty === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="fld"><span>режим</span><select id="mcMode">${MC_MODE.map(([k, l]) => `<option value="${k}" ${(p.gamemode || 'survival') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="fld"><span>гравців максимум</span><input id="mcMax" type="number" min="2" max="50" value="${esc(p['max-players'] || '10')}"></label>
+        <label class="fld"><span>дальність прорисовки</span><input id="mcView" type="number" min="4" max="16" value="${esc(p['view-distance'] || '8')}"></label>
+        <label class="fld"><span>пам'ять</span><select id="mcXmx2">${['2G', '3G', '4G', '6G', '8G'].map(x => `<option value="${x}" ${s.xmx === x ? 'selected' : ''}>${x.replace('G', ' ГБ')}</option>`).join('')}</select></label>
+        <label class="fld"><span>PvP</span><select id="mcPvp"><option value="true" ${p.pvp !== 'false' ? 'selected' : ''}>так</option><option value="false" ${p.pvp === 'false' ? 'selected' : ''}>ні</option></select></label>
+      </div>
+      <div class="acts"><button class="btn primary" id="mcSave">Зберегти й перезапустити</button></div>
+      <p class="note">Перезапуск — ~30 с, гравців викине, світ зберігається.</p>`, {c: 'yel'}) +
+    win('копії світу', '<div id="mcBk"></div>') +
+    win('консоль', `<pre class="mc-log" id="mcLog" aria-live="off"></pre>
+      <form class="mc-row" id="mcCmdF"><input class="mc-in" id="mcCmd" placeholder="команда сервера, напр. time set night" aria-label="Команда сервера" autocomplete="off"><button class="btn">Виконати</button></form>
+      <div class="note" id="mcOut" role="status"></div>`, {cls: 'w9'}) + `</div>`;
+  mcLive();
+  mcBind();
+}
+
+function mcLive() {
+  const s = MC.st;
+  if (!$('#mcLive')) return;
+  const pl = s.players, names = (pl && pl.names) || [];
+  $('#mcSrv').style.setProperty('--c', `var(--${s.active ? 'acc' : 'yel'})`);
+  $('#mcLive').innerHTML = `<p style="margin:0 0 10px"><span class="okdot ${s.active ? '' : 'off'}"></span>${s.active ? 'працює' : 'зупинено'}
+      ${s.active && pl ? ` · гравців ${pl.online} з ${pl.max}` : s.active ? ' · запускається…' : ''}</p>
+    <dl class="kv"><dt>версія</dt><dd>${esc(s.version)}${s.fabric ? ` · Fabric ${esc(s.fabric)}` : ' · ваніль'}</dd>
+      ${s.mods && s.mods.length ? `<dt>оптимізації</dt><dd>${esc(s.mods.join(', '))}</dd>` : ''}
+      <dt>пам'ять</dt><dd>${s.active ? mcBytes(s.mem) + ' з ' : ''}${esc((s.xmx || '').replace('G', ' ГБ'))} для світу</dd></dl>
+    ${names.length ? `<div style="margin-top:10px">${names.map(n => `<div class="mc-pl"><b>${esc(n)}</b>
+      <button class="btn" data-mcp="tree" data-n="${esc(n)}" title="Ялинка за 4 блоки перед гравцем">Ялинка тут</button>
+      <button class="btn" data-mcp="santa" data-n="${esc(n)}" title="Святий Миколай за 3 блоки перед гравцем">Миколай тут</button>
+      <button class="btn ghost" data-mcp="gift" data-n="${esc(n)}">Подарунок</button></div>`).join('')}</div>` :
+      s.active ? '<p class="note">Зараз нікого. Коли хтось зайде, тут з’являться кнопки «Ялинка тут» і «Миколай тут».</p>' : ''}
+    <div class="acts">${s.active ? '<button class="btn" data-mcdo="restart">Перезапустити</button><button class="btn ghost" data-mcdo="stop">Зупинити</button>'
+      : '<button class="btn primary" data-mcdo="start">Запустити</button>'}</div>`;
+  const wl = s.whitelist || [];
+  if ($('#mcWl')) $('#mcWl').innerHTML = wl.length ? wl.map(n => `<div class="mc-pl"><b>${(s.ops || []).includes(n) ? '★ ' : ''}${esc(n)}</b>
+      <button class="btn ghost" data-mcop="${esc(n)}" data-on="${(s.ops || []).includes(n) ? '' : '1'}">${(s.ops || []).includes(n) ? 'Зняти адміна' : 'Зробити адміном'}</button>
+      <button class="btn ghost" data-mcwl="${esc(n)}" aria-label="Прибрати ${esc(n)}">Прибрати</button></div>`).join('')
+    : '<p class="note" style="margin:0">Список порожній — додай свій нік і ніки друзів.</p>';
+  const bk = s.backups || [];
+  if ($('#mcBk')) $('#mcBk').innerHTML = (bk.length ? bk.map(b => `<div class="row"><div class="l"><b>${esc(b.name.replace(/^world-|\.tar\.gz$/g, ''))}</b><small>${mcBytes(b.size)} · ${esc(mcAgo(b.at))}</small></div></div>`).join('')
+      : '<p class="note" style="margin:0">Копій ще немає.</p>') +
+    `<label class="mc-chk"><input type="checkbox" id="mcBkOn" ${s.backupsOn ? 'checked' : ''}><span>Щодня о 05:00<small>Зберігаю останні 7, на SSD у /var/lib/hata-mc/backups.</small></span></label>
+     <div class="acts"><button class="btn" data-mcdo="backup">Зберегти копію зараз</button></div>`;
+  const log = $('#mcLog');
+  if (log && document.activeElement !== log) {
+    const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+    log.innerHTML = (s.log || []).map(l => {
+      const m = l.match(/^(\[[^\]]*\]) (\[[^\]]*\]): (.*)$/);
+      const cls = /\/(WARN)\]/.test(l) ? 'i' : /\/(ERROR|FATAL)\]/.test(l) ? 'u' : 'b';
+      return m ? `${esc(m[1])} <${cls}>${esc(m[3])}</${cls}>` : esc(l);
+    }).join('\n') || (s.active ? '' : 'Сервер зупинено.');
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+  mcBindLive();
+}
+
+async function mcAct(body, okMsg, btn) {
+  if (MC.busy) return;
+  MC.busy = true;
+  const old = btn && btn.innerHTML;
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
+  const r = await api('/api/mc', body, 900000);
+  MC.busy = false;
+  if (btn && document.body.contains(btn)) { btn.disabled = false; btn.innerHTML = old; }
+  if (r.ok === false) { toast(r.error); return r; }
+  if (r.installed !== undefined) { MC.st = Object.assign(MC.st, r); mcLive(); }
+  if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg);
+  clearTimeout(MC.timer); MC.timer = setTimeout(() => mcLoad(true), 1500);
+  return r;
+}
+
+const MC_DONE = {start: 'Запускаю — хвилину', stop: 'Сервер зупинено, світ збережено', restart: 'Перезапускаю…', snow: 'Пішов сніг',
+  fireworks: 'Феєрверк!', backup: r => r.msg || 'Копію збережено', tree: 'Ялинка стоїть', santa: 'Миколай прийшов', gift: 'Подарунок вручено'};
+
+function mcBindLive() {
+  $$('#mcBody [data-mcdo]').forEach(b => b.onclick = async () => {
+    const op = b.dataset.mcdo;
+    if (op === 'stop' && (MC.st.players || {}).online && !confirm('На сервері гравці — зупинити?')) return;
+    mcAct({op}, MC_DONE[op], b);
+  });
+  $$('#mcBody [data-mcp]').forEach(b => b.onclick = () => mcAct({op: b.dataset.mcp, nick: b.dataset.n}, MC_DONE[b.dataset.mcp], b));
+  $$('#mcBody [data-mcwl]').forEach(b => b.onclick = () => {
+    if (confirm(`Прибрати ${b.dataset.mcwl} зі списку гравців?`)) mcAct({op: 'whitelist', nick: b.dataset.mcwl, on: false}, 'Прибрано', b);
+  });
+  $$('#mcBody [data-mcop]').forEach(b => b.onclick = () => mcAct({op: 'op', nick: b.dataset.mcop, on: !!b.dataset.on}, b.dataset.on ? 'Тепер адмін' : 'Більше не адмін', b));
+  const bk = $('#mcBkOn');
+  if (bk) bk.onchange = () => mcAct({op: 'settings', backups: bk.checked}, bk.checked ? 'Щоденні копії увімкнено' : 'Щоденні копії вимкнено');
+}
+
+function mcBind() {
+  $('#mcWlF').onsubmit = e => {
+    e.preventDefault();
+    const n = $('#mcNick').value.trim();
+    if (!/^[A-Za-z0-9_]{3,16}$/.test(n)) return toast('Нік — 3–16 символів: латиниця, цифри, «_»');
+    if (!MC.st.active) return toast('Спершу запусти сервер — Minecraft перевіряє нік через Mojang');
+    mcAct({op: 'whitelist', nick: n, on: true}, `${n} може заходити`).then(r => { if (r && r.ok !== false) $('#mcNick').value = ''; });
+  };
+  $('#mcNy').onchange = e => mcAct({op: 'ny', on: e.target.checked}, e.target.checked ? 'Новорічне увімкнено' : 'Новорічне вимкнено');
+  if ($('#mcWin')) $('#mcWin').onchange = e => {
+    if (!confirm('Сервер перезапуститься (~30 с). Продовжити?')) { e.target.checked = !e.target.checked; return; }
+    mcAct({op: 'winter', on: e.target.checked}, e.target.checked ? 'Зимовий світ увімкнено' : 'Зимовий світ вимкнено');
+  };
+  $('#mcSayF').onsubmit = e => {
+    e.preventDefault();
+    const t = $('#mcSay').value.trim();
+    if (t) mcAct({op: 'say', text: t}, 'Надіслано').then(() => $('#mcSay').value = '');
+  };
+  $('#mcCmdF').onsubmit = async e => {
+    e.preventDefault();
+    const c = $('#mcCmd').value.trim();
+    if (!c) return;
+    const r = await mcAct({op: 'cmd', cmd: c});
+    if (r && r.ok !== false) { $('#mcOut').textContent = r.msg || 'Виконано'; $('#mcCmd').value = ''; }
+  };
+  $('#mcSave').onclick = () => mcAct({op: 'settings', restart: true, xmx: $('#mcXmx2').value, props: {
+    motd: $('#mcMotd').value, difficulty: $('#mcDiff').value, gamemode: $('#mcMode').value, 'max-players': $('#mcMax').value,
+    'view-distance': $('#mcView').value, pvp: $('#mcPvp').value}}, 'Збережено — сервер перезапускається', $('#mcSave'));
+  $('#mcUpnp').onclick = async () => {
+    const r = await mcAct({op: 'upnp'}, null, $('#mcUpnp'));
+    if (!r || r.ok === false) return;
+    $('#mcNet').innerHTML = r.cgnat ? `<span style="color:var(--yel)">Роутер отримує від провайдера сіру адресу (${esc(r.wan)}) — прямий доступ ззовні неможливий, навіть з відкритим портом.
+      Варіанти: попросити в провайдера «білу» (публічну) IP-адресу, або тунель (playit.gg) — скажи, і Хата налаштує.</span>`
+      : r.ok ? `Порт відкрито через UPnP${r.wan ? `, зовнішня адреса роутера ${esc(r.wan)}` : ''}. Тепер «Перевірити ззовні».`
+      : 'Роутер не відкрив порт автоматично (UPnP вимкнено або не підтримується). Відкрий вручну: налаштування роутера → «Переадресація портів» / «Virtual Server» → TCP ' + MC.st.port + ' → ' + esc(MC.st.lan || '') + '.';
+  };
+  $('#mcCheck').onclick = async () => {
+    const r = await mcAct({op: 'check'}, null, $('#mcCheck'));
+    if (!r || r.ok === false) return;
+    $('#mcPub').innerHTML = `<span class="mc-addr">${esc(r.ip)}</span>`;
+    $('#mcNet').innerHTML = r.online ? `<span style="color:var(--acc)">Ззовні видно! Друзям — адреса ${esc(r.ip)}.</span> Якщо провайдер колись змінить адресу, перевір ще раз.`
+      : '<span style="color:var(--yel)">Ззовні сервер не видно.</span> Порт у роутері не відкрито, або провайдер дає сіру адресу — спробуй «Відкрити порт (UPnP)», він це покаже.';
+  };
+  mcBindLive();
+}

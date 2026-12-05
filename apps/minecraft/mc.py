@@ -233,13 +233,23 @@ def build_winter(java, jar, fmt):
 # ───────────────────────── налаштування ─────────────────────────
 
 PROPS = {
-    'motd': '\\u00a7b\\u2744 \\u00a7fХата \\u00a7b\\u2744 \\u00a77з Новим роком!',
+    'motd': '\u00a7b\u2744 \u00a7fХата \u00a7b\u2744 \u00a77з Новим роком!',
     'difficulty': 'normal', 'max-players': '10', 'view-distance': '8', 'simulation-distance': '6',
     'white-list': 'true', 'enforce-whitelist': 'true', 'online-mode': 'true', 'pvp': 'true',
     'enable-rcon': 'true', 'rcon.port': str(RCON_PORT), 'server-port': str(PORT),
     'spawn-protection': '0', 'sync-chunk-writes': 'false', 'enable-command-block': 'false',
 }
 EDITABLE = {'motd', 'difficulty', 'max-players', 'view-distance', 'pvp', 'gamemode'}
+
+
+def p_dec(v):
+    """Значення з server.properties: Minecraft записує не-ASCII як \\uXXXX і екранує «:», «=»."""
+    v = re.sub(r'\\u([0-9a-fA-F]{4})', lambda m: chr(int(m.group(1), 16)), v)
+    return re.sub(r'\\(.)', r'\1', v)
+
+
+def p_enc(v):
+    return ''.join(c if 32 <= ord(c) < 127 and c not in '\\:=' else '\\' + c if c in '\\:=' else '\\u%04x' % ord(c) for c in v)
 
 
 def props_read():
@@ -249,7 +259,7 @@ def props_read():
             for line in f:
                 if '=' in line and not line.startswith('#'):
                     k, v = line.rstrip('\n').split('=', 1)
-                    out[k] = v
+                    out[k] = p_dec(v)
     except OSError:
         pass
     return out
@@ -261,7 +271,7 @@ def props_write(upd):
     with open(os.path.join(SRV, 'server.properties') + '.tmp', 'w', encoding='utf-8') as f:
         f.write('# Записано Хатою (панель → майнкрафт). Ручні зміни лишаються, поки їх не змінять у панелі.\n')
         for k in sorted(p):
-            f.write('%s=%s\n' % (k, p[k]))
+            f.write('%s=%s\n' % (k, p_enc(p[k])))
     os.replace(os.path.join(SRV, 'server.properties') + '.tmp', os.path.join(SRV, 'server.properties'))
 
 
@@ -655,7 +665,7 @@ def status(full=True):
                 'xmx': st.get('xmx'), 'winter': os.path.isdir(os.path.join(PACKS, 'hata_winter')),
                 'winterBuilt': os.path.isdir(os.path.join(PACKS, 'hata_winter')) or os.path.isdir(os.path.join(OFF, 'hata_winter')),
                 'ny': not os.path.isdir(os.path.join(OFF, 'hata_ny')), 'backupsOn': st.get('backups', True),
-                'props': {k: p.get(k, '') for k in EDITABLE}, 'mem': mem_used(),
+                'props': dict({k: p.get(k, '') for k in EDITABLE}, motd=re.sub('\u00a7.', '', p.get('motd', ''))), 'mem': mem_used(),
                 'whitelist': read_list('whitelist.json'), 'ops': read_list('ops.json')})
     if full:
         out['players'] = players() if on else None
@@ -759,8 +769,11 @@ def handle(a):
                 continue
             if k in ('max-players', 'view-distance') and not (v.isdigit() and 2 <= int(v) <= (50 if k == 'max-players' else 16)):
                 continue
-            if k == 'motd':
-                v = v[:120].replace('\n', ' ')
+            if k == 'motd':           # у панелі — без кодів кольору; зберігаємо білим з голубими сніжинками
+                v = v[:120].replace('\n', ' ').replace('\u00a7', '')
+                if re.sub(r'\u00a7.', '', props_read().get('motd', '')) == v:
+                    continue
+                v = '\u00a7f' + v.replace('\u2744', '\u00a7b\u2744\u00a7f')
             upd[k] = v
         if a.get('xmx') in ('2G', '3G', '4G', '6G', '8G'):
             st['xmx'] = a['xmx']

@@ -3,7 +3,7 @@ name: hata
 on:
   push:
     branches: [main]
-    paths: ['core/**', 'install.sh', 'apps/vidbox/vidbox.py', 'apps/vidbox/web/**', 'apps/organism/organism.py', 'apps/organism/web/**', '.github/workflows/hata.yml']
+    paths: ['core/**', 'install.sh', 'apps/minecraft/web/**', 'apps/minecraft/mc.py', 'apps/vidbox/vidbox.py', 'apps/vidbox/web/**', 'apps/organism/organism.py', 'apps/organism/web/**', '.github/workflows/hata.yml']
   workflow_dispatch:
 
 permissions:

@@ -326,7 +326,7 @@ function panelTop(s) {
   bar.innerHTML = `${who()}<nav aria-label="Розділи">${SECTIONS.map(([k, l, id]) => `<a href="#${id}" data-k="${k}"><span>${k}</span>${l}</a>`).join('')}` +
     `<a href="#files" data-k="3" data-files><span>3</span>файли</a><a href="#house" data-k="4" data-house><span>4</span>будинок</a>` +
     `<a href="#to" data-k="5" data-to><span>5</span>то<i class="tdot" id="toDot" hidden></i></a>` +
-    `<a href="#organism" data-k="6" data-org><span>6</span>організм</a>` +
+    `<a href="#organism" data-k="6" data-org><span>6</span>організм</a><a href="#mc" data-k="7" data-mc><span>7</span>майнкрафт</a>` +
     `<a class="ext" href="${esc(vidboxUrl(s))}">VidBox ↗</a></nav><span class="sp"></span>
     <dl class="stats"><div><dt>cpu</dt><dd id="tCpu">—</dd></div><div><dt>ram</dt><dd id="tRam">—</dd></div><div><dt>t°</dt><dd id="tTemp">—</dd></div>` +
     (b ? `<div><dt>бат</dt><dd style="display:flex;gap:6px;align-items:center">${segs(b.pct, 10).replace('class="segs ', 'style="width:52px;flex:none" class="segs ')}${b.pct}%</dd></div>` : '') +
@@ -346,10 +346,22 @@ function organismOpen() {
   return orgScript.then(() => organismPage(), () => toast('Не вдалося відкрити «Організм»'));
 }
 
-// Перехід до розділу: 1 — огляд, 2 — диски, 3 — файли, 4 — будинок, 5 — ТО, 6 — організм.
+// «Майнкрафт» — так само окремий модуль (apps/minecraft/web/mc.js).
+let mcScript;
+function mcOpen() {
+  mcScript = mcScript || new Promise((ok, fail) => {
+    const s = document.createElement('script');
+    s.src = '/mc/mc.js'; s.onload = ok; s.onerror = () => { mcScript = null; fail(); };
+    document.head.appendChild(s);
+  });
+  return mcScript.then(() => mcPage(), () => toast('Не вдалося відкрити «Майнкрафт»'));
+}
+
+// Перехід до розділу: 1 — огляд, 2 — диски, 3 — файли, 4 — будинок, 5 — ТО, 6 — організм, 7 — майнкрафт.
 async function goSection(k) {
   $$('.top nav a').forEach(x => x.classList.toggle('on', x.dataset.k === k));
   if (k === '6') return organismOpen();
+  if (k === '7') return mcOpen();
   if (k === '2') return disksPage();
   if (k === '3') return filesPage();
   if (k === '4') return housePage();
@@ -2170,10 +2182,10 @@ function bindToLim() {
   };
 }
 
-// Клавіші 1–6 — до розділу панелі, як у btop.
+// Клавіші 1–7 — до розділу панелі, як у btop.
 document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || typing() || !$('.top nav a[data-k]')) return;
-  if (/^[1-6]$/.test(e.key)) goSection(e.key);
+  if (/^[1-7]$/.test(e.key)) goSection(e.key);
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#cpuG')) live(); });
 
