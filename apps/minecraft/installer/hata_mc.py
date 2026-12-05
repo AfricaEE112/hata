@@ -23,7 +23,8 @@ import traceback
 import urllib.parse
 import urllib.request
 
-VERSION = 1
+VERSION = 2
+EXE_URL = 'https://github.com/AfricaEE112/hata/releases/download/mc-installer/HataMinecraft.exe'
 PACK_URLS = ['https://raw.githubusercontent.com/AfricaEE112/hata/main/apps/minecraft/pack.json',
              'https://cdn.jsdelivr.net/gh/AfricaEE112/hata@main/apps/minecraft/pack.json']
 MODRINTH = 'https://api.modrinth.com/v2'
@@ -354,6 +355,37 @@ def keep_self():
     return dst
 
 
+def self_update(pack, argv):
+    """pack.json каже, що потрібен новіший інсталятор → качаємо його, підміняємо себе й перезапускаємось.
+    Windows не дає перезаписати запущений .exe, але дає перейменувати — старий стає .old і прибирається потім."""
+    if not getattr(sys, 'frozen', False) or int(pack.get('installer') or 0) <= VERSION:
+        return False
+    me = sys.executable
+    say('Є новіша версія інсталятора — оновлюю себе…')
+    data = http(EXE_URL, 300)
+    if len(data) < 1000000:
+        raise RuntimeError('Завантажений інсталятор підозріло малий')
+    old = me + '.old'
+    try:
+        os.remove(old)
+    except OSError:
+        pass
+    os.replace(me, old)
+    with open(me, 'wb') as f:
+        f.write(data)
+    import subprocess
+    subprocess.Popen([me] + list(argv), close_fds=True)
+    return True
+
+
+def clean_old():
+    if getattr(sys, 'frozen', False):
+        try:
+            os.remove(sys.executable + '.old')
+        except OSError:
+            pass
+
+
 # ───────────────────────── синхронізація ─────────────────────────
 
 def sync(dot=None, pack_file=None):
@@ -484,6 +516,10 @@ def gui(dot):
         threading.Thread(target=go, daemon=True).start()
 
     def do_install():
+        if self_update(load_pack(), []):
+            log('Новий інсталятор запущено — це вікно закриється.')
+            root.after(1500, root.destroy)
+            return
         r = sync(dot)
         exe = keep_self()
         if exe:
@@ -516,6 +552,7 @@ def main(argv):
     if '--pack' in argv:
         pack_file = argv[argv.index('--pack') + 1]
     dot = dot or default_dot()
+    clean_old()
     if '--uninstall' in argv:
         uninstall(dot)
         return 0
@@ -528,6 +565,9 @@ def main(argv):
             LOG = lambda m: (fh.write(time.strftime('%H:%M:%S ') + m + '\n'), fh.flush())
             LOG('старт, тека гри: ' + dot)
         try:
+            if not pack_file and self_update(load_pack(), argv):
+                LOG('оновив інсталятор, далі працює нова версія')
+                return 0
             r = sync(dot, pack_file)
             LOG(json.dumps(r, ensure_ascii=False))
             return 0
