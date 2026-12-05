@@ -3,7 +3,7 @@
 // Окремий модуль (apps/minecraft/); панель вантажить цей файл і кличе mcPage(). Сервером керує gazda (mc.py).
 // Користується будівельними блоками панелі (api, win, prompt, esc, toast, $, $$, panelTop, stopPanel) з core/web/hata.js.
 
-const MC = {st: null, vers: null, timer: null, out: null, busy: false};
+const MC = {st: null, vers: null, timer: null, out: null, busy: false, tun: null};
 
 (function mcStyle() {
   if (document.getElementById('mcCss')) return;
@@ -53,10 +53,14 @@ async function mcLoad(soft) {
     MC.st = st;
     if (!st.installed || st.job.state === 'working' || st.job.state === 'error' && !st.version) {
       if (!soft || !$('#mcSetup') || st.job.state === 'working' || (was && was.job.state === 'working')) await mcSetup();
-    } else if (!soft || !$('#mcLive') || (was && was.job.state === 'working')) mcDraw();
-    else mcLive();
+    } else {
+      if (!soft || !$('#mcLive') || (was && was.job.state === 'working')) mcDraw(); else mcLive();
+      const t = await api('/api/mc', {op: 'tunnel', what: 'status'});
+      if (t.ok !== false) { MC.tun = t; mcTun(); }
+    }
   }
-  MC.timer = setTimeout(() => mcLoad(true), MC.st && MC.st.job.state === 'working' ? 2000 : 10000);
+  const tw = MC.tun && MC.tun.job && MC.tun.job.state === 'working';
+  MC.timer = setTimeout(() => mcLoad(true), MC.st && MC.st.job.state === 'working' || tw ? 2000 : 10000);
 }
 
 // ── встановлення ──
@@ -107,12 +111,13 @@ function mcDraw() {
     win('сервер', '<div id="mcLive"></div>', {c: s.active ? 'acc' : 'yel', id: 'mcSrv'}) +
     win('як зайти', `
       <dl class="kv"><dt>вдома</dt><dd class="mc-addr">${esc(s.lan || host + '.local')}</dd>
-        <dt>Tailscale</dt><dd class="mc-addr">${esc(host)}</dd><dt>друзям</dt><dd id="mcPub">зовнішня адреса — після перевірки</dd></dl>
-      <p class="note">Minecraft → «Мережева гра» → «Додати сервер» → адреса. Порт ${s.port} стандартний, дописувати не треба.</p>
-      <p class="note">Щоб зайшли друзі ззовні, роутер має пропускати порт ${s.port} (TCP) на цей сервер. Спершу спробуй автоматично (UPnP),
-        потім перевір. Заходять лише ніки зі списку гравців нижче.</p>
-      <div class="acts"><button class="btn" id="mcUpnp">Відкрити порт (UPnP)</button><button class="btn ghost" id="mcCheck">Перевірити ззовні</button></div>
-      <div id="mcNet" class="note" role="status"></div>`, {c: 'vio'}) +
+        <dt>Tailscale</dt><dd class="mc-addr">${esc(host)}</dd><dt>друзям</dt><dd id="mcPub">через тунель нижче</dd></dl>
+      <p class="note">Minecraft → «Мережева гра» → «Додати сервер» → адреса. Порт ${s.port} стандартний, дописувати не треба.
+        Заходять лише ніки зі списку гравців.</p>
+      <div id="mcTun" style="margin-top:14px"></div>
+      <details style="margin-top:12px"><summary class="note" style="cursor:pointer">якщо в тебе біла IP — без тунелю</summary>
+        <div class="acts" style="margin-top:8px"><button class="btn" id="mcUpnp">Відкрити порт (UPnP)</button><button class="btn ghost" id="mcCheck">Перевірити ззовні</button></div>
+        <div id="mcNet" class="note" role="status"></div></details>`, {c: 'vio'}) +
     win('гравці', `
       <form class="mc-row" id="mcWlF" style="margin-top:0"><input class="mc-in" id="mcNick" placeholder="нік у Minecraft" aria-label="Нік у Minecraft" autocomplete="off" maxlength="16">
         <button class="btn primary">Додати</button></form>
@@ -250,7 +255,7 @@ function mcBind() {
     const r = await mcAct({op: 'upnp'}, null, $('#mcUpnp'));
     if (!r || r.ok === false) return;
     $('#mcNet').innerHTML = r.cgnat ? `<span style="color:var(--yel)">Роутер отримує від провайдера сіру адресу (${esc(r.wan)}) — прямий доступ ззовні неможливий, навіть з відкритим портом.
-      Варіанти: попросити в провайдера «білу» (публічну) IP-адресу, або тунель (playit.gg) — скажи, і Хата налаштує.</span>`
+      Користуйся тунелем playit.gg вище.</span>`
       : r.ok ? `Порт відкрито через UPnP${r.wan ? `, зовнішня адреса роутера ${esc(r.wan)}` : ''}. Тепер «Перевірити ззовні».`
       : 'Роутер не відкрив порт автоматично (UPnP вимкнено або не підтримується). Відкрий вручну: налаштування роутера → «Переадресація портів» / «Virtual Server» → TCP ' + MC.st.port + ' → ' + esc(MC.st.lan || '') + '.';
   };
@@ -259,7 +264,47 @@ function mcBind() {
     if (!r || r.ok === false) return;
     $('#mcPub').innerHTML = `<span class="mc-addr">${esc(r.ip)}</span>`;
     $('#mcNet').innerHTML = r.online ? `<span style="color:var(--acc)">Ззовні видно! Друзям — адреса ${esc(r.ip)}.</span> Якщо провайдер колись змінить адресу, перевір ще раз.`
-      : '<span style="color:var(--yel)">Ззовні сервер не видно.</span> Порт у роутері не відкрито, або провайдер дає сіру адресу — спробуй «Відкрити порт (UPnP)», він це покаже.';
+      : '<span style="color:var(--yel)">Ззовні напряму не видно.</span> Порт у роутері не відкрито, або провайдер дає сіру адресу — тоді тунель playit.gg.';
   };
   mcBindLive();
+}
+
+// ── тунель playit.gg: друзям без білої IP ──
+function mcTun() {
+  const t = MC.tun, el = $('#mcTun');
+  if (!el || !t) return;
+  const j = t.job || {}, tun = (t.tunnels || []).find(x => /minecraft/i.test(x.type || '')) || (t.tunnels || [])[0];
+  let h;
+  if (j.state === 'working') {
+    h = j.url ? `<p style="margin:0">Відкрий посилання і підтверди (потрібен безкоштовний акаунт playit.gg):</p>
+        <p style="margin:8px 0"><a class="mc-addr" href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.url)}</a></p>
+        <p class="note"><span class="spin"></span> Чекаю підтвердження — сторінка оновиться сама.</p>`
+      : `<p style="margin:0"><span class="spin"></span> ${esc(j.step || 'Готую…')}</p>`;
+  } else if (t.claimed && tun) {
+    h = `<p style="margin:0 0 6px"><span class="okdot ${t.active && !tun.disabled ? '' : 'off'}"></span>Тунель playit.gg ${t.active ? 'працює' : 'зупинено'}${tun.disabled ? ` — вимкнено: ${esc(tun.disabled)}` : ''}</p>
+      <p style="margin:0">Адреса для друзів: <span class="mc-addr">${esc(tun.address)}</span></p>
+      <p class="note">Постійна — можна один раз дати друзям. Безкоштовний тунель playit іде через їхні сервери: пінг трохи вищий, але грати нормально.</p>
+      <div class="acts"><button class="btn ghost" id="mcTunOff">Від’єднати playit.gg</button></div>`;
+    if ($('#mcPub')) $('#mcPub').innerHTML = `<span class="mc-addr">${esc(tun.address)}</span>`;
+  } else if (t.claimed) {
+    h = `<p style="margin:0"><span class="okdot ${t.active ? '' : 'off'}"></span>playit.gg підключено, але тунелю ще немає${(t.pending || []).length ? ` (${esc(t.pending.join(', '))})` : ''}.</p>
+      <p class="note">Спробую створити сам. Якщо не вийде — на <a href="https://playit.gg/account/tunnels" target="_blank" rel="noopener">playit.gg → Tunnels</a>
+        → «Add Tunnel» → тип <b>Minecraft Java</b>, агент <b>hata</b>, локальна адреса <b>127.0.0.1</b>, порт <b>${MC.st.port}</b>.</p>
+      ${j.create && j.create !== 'ok' ? `<p class="note">playit відповів: ${esc(j.create)}</p>` : ''}
+      <div class="acts"><button class="btn" id="mcTunMk">Створити тунель</button><button class="btn ghost" id="mcTunOff">Від’єднати</button></div>`;
+  } else {
+    h = `<p style="margin:0"><b>Друзям ззовні — через тунель playit.gg</b></p>
+      <p class="note">Біла IP не потрібна: сервер сам тримає з'єднання з playit.gg, а друзі отримують адресу на кшталт <i>щось.joinmc.link</i>. Безкоштовно.</p>
+      ${j.state === 'error' ? `<p class="err">${esc(j.error)}</p>` : ''}
+      <div class="acts"><button class="btn primary" id="mcTunGo">Підключити тунель</button></div>`;
+  }
+  if (el.dataset.h === h) return;
+  el.dataset.h = h; el.innerHTML = h;
+  const go = async (what, b) => {
+    const r = await mcAct({op: 'tunnel', what}, null, b);
+    if (r && r.ok !== false) { MC.tun = r; mcTun(); }
+  };
+  if ($('#mcTunGo')) $('#mcTunGo').onclick = e => go('connect', e.target);
+  if ($('#mcTunMk')) $('#mcTunMk').onclick = e => go('create', e.target);
+  if ($('#mcTunOff')) $('#mcTunOff').onclick = e => { if (confirm('Від’єднати тунель? Друзі не зможуть зайти, поки не підключиш знову (адреса може змінитись).')) go('disconnect', e.target); };
 }

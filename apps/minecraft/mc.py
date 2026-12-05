@@ -22,6 +22,7 @@ import subprocess
 import tarfile
 import threading
 import time
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -594,6 +595,176 @@ def check_outside():
     return {'ip': ip, 'online': bool(j.get('online')), 'players': (j.get('players') or {}).get('online')}
 
 
+
+# ───────────────────────── тунель playit.gg (друзям без білої IP) ─────────────────────────
+# Провайдер дає сіру адресу (CGNAT) — порт у роутері не допоможе. playit.gg тримає вихідне з'єднання з сервера і дає
+# друзям адресу на кшталт щось.joinmc.link. Агент — офіційний пакет playit (служба playit, свій користувач).
+# Прив'язка до акаунта — як у `playit claim`: код → посилання для користувача → секрет у /etc/playit/playit.toml.
+PLAYIT_API = 'https://api.playit.gg'
+PLAYIT_KEY = 'https://packages.playit.gg/keys/playit.gpg'
+PLAYIT_LIST = 'deb [signed-by=/usr/share/keyrings/playit.gpg] https://packages.playit.gg/data/debian ./\n'
+PLAYIT_TOML = '/etc/playit/playit.toml'
+TUN = {'state': 'idle', 'url': '', 'error': '', 'step': ''}
+TUN_CACHE = {'at': 0, 'data': None}
+
+
+def playit_call(path, body, key=None, timeout=20):
+    h = {'User-Agent': UA, 'Content-Type': 'application/json'}
+    if key:
+        h['Authorization'] = 'Agent-Key ' + key.strip()
+    req = urllib.request.Request(PLAYIT_API + path, data=json.dumps(body).encode(), headers=h, method='POST')
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            j = json.loads(r.read() or b'{}')
+    except urllib.error.HTTPError as e:
+        try:
+            j = json.loads(e.read() or b'{}')
+        except ValueError:
+            j = {'status': 'error', 'data': 'HTTP %d' % e.code}
+    return j.get('status'), j.get('data')
+
+
+def playit_secret():
+    try:
+        m = re.search(r'secret_key\s*=\s*"([^"]+)"', open(PLAYIT_TOML).read())
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def playit_install():
+    if shutil.which('playit') and os.path.exists('/opt/playit/playitd'):
+        return
+    TUN['step'] = 'Ставлю агент playit…'
+    key = http(PLAYIT_KEY, 30)
+    os.makedirs('/usr/share/keyrings', exist_ok=True)
+    if not shutil.which('gpg'):
+        G.ensure_pkgs('gnupg')
+    r = subprocess.run(['gpg', '--dearmor'], input=key, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    if r.returncode or not r.stdout:
+        _fail('Не вдалося розпакувати ключ репозиторію playit')
+    with open('/usr/share/keyrings/playit.gpg', 'wb') as f:
+        f.write(r.stdout)
+    os.chmod('/usr/share/keyrings/playit.gpg', 0o644)
+    with open('/etc/apt/sources.list.d/playit.list', 'w') as f:
+        f.write(PLAYIT_LIST)
+    run(['apt-get', 'update', '-q', '-o', 'Dir::Etc::sourcelist=sources.list.d/playit.list',
+         '-o', 'Dir::Etc::sourceparts=-', '-o', 'APT::Get::List-Cleanup=0'], 300)
+    G.ensure_pkgs('playit')
+
+
+def tunnel_job():
+    try:
+        playit_install()
+        code = secrets.token_hex(5)
+        TUN['step'] = 'Чекаю підтвердження на playit.gg…'
+        deadline = time.time() + 1800
+        while True:
+            st, data = playit_call('/claim/setup', {'code': code, 'agent_type': 'self-managed', 'version': 'hata 1.0'})
+            if st != 'success':
+                _fail('playit.gg: %s' % data)
+            if data in ('WaitingForUserVisit', 'WaitingForUser'):
+                TUN['url'] = 'https://playit.gg/claim/' + code
+            elif data == 'UserAccepted':
+                break
+            elif data == 'UserRejected':
+                _fail('Підключення відхилено на сайті playit.gg')
+            if time.time() > deadline:
+                _fail('Минуло 30 хв, а посилання так і не підтвердили — спробуй ще раз')
+            time.sleep(2)
+        TUN.update(step='Отримую ключ…', url='')
+        for _ in range(60):
+            st, data = playit_call('/claim/exchange', {'code': code})
+            if st == 'success' and isinstance(data, dict) and data.get('secret_key'):
+                secret = data['secret_key']
+                break
+            time.sleep(2)
+        else:
+            _fail('playit.gg не видав ключ — спробуй ще раз')
+        os.makedirs('/etc/playit', exist_ok=True)
+        with open(PLAYIT_TOML + '.tmp', 'w') as f:
+            f.write('secret_key = "%s"\n' % secret)
+        run(['chown', 'playit:playit', PLAYIT_TOML + '.tmp'], 10)
+        os.chmod(PLAYIT_TOML + '.tmp', 0o640)
+        os.replace(PLAYIT_TOML + '.tmp', PLAYIT_TOML)
+        TUN['step'] = 'Запускаю агент і створюю тунель…'
+        run(['systemctl', 'enable', 'playit'], 30)
+        run(['systemctl', 'restart', 'playit'], 60)
+        tunnel_create(secret)
+        TUN.update(state='done', step='')
+    except Exception as e:
+        TUN.update(state='error', error=str(e)[:400], url='')
+        print('mc: тунель:', repr(e), flush=True)
+
+
+def rundata(secret, fresh=False):
+    if not fresh and TUN_CACHE['data'] and time.time() - TUN_CACHE['at'] < 30:
+        return TUN_CACHE['data']
+    st, data = playit_call('/v1/agents/rundata', {}, secret)
+    if st != 'success' or not isinstance(data, dict):
+        return None
+    TUN_CACHE.update(at=time.time(), data=data)
+    return data
+
+
+def tunnel_create(secret):
+    """Тунель «Minecraft Java» → 127.0.0.1:25565. Якщо playit не дозволить створити з агента — підкажемо зробити на сайті."""
+    rd = rundata(secret, True)
+    if not rd:
+        return False
+    if any((t.get('tunnel_type') or '') == 'minecraft-java' for t in rd.get('tunnels', []) + rd.get('pending', [])):
+        return True
+    st, data = playit_call('/v1/tunnels/create', {
+        'ports': {'type': 'tunnel-type', 'details': 'minecraft-java'},
+        'origin': {'type': 'agent', 'data': {'agent_id': rd.get('agent_id'), 'config': {'fields': [
+            {'name': 'local_ip', 'value': '127.0.0.1'}, {'name': 'local_port', 'value': str(PORT)}]}}},
+        'enabled': True, 'alloc': None, 'name': 'hata-minecraft', 'firewall_id': None}, secret)
+    TUN['create'] = 'ok' if st == 'success' else str(data)[:120]
+    rundata(secret, True)
+    return st == 'success'
+
+
+def tunnel_status():
+    secret = playit_secret()
+    out = {'installed': bool(shutil.which('playit')), 'claimed': bool(secret), 'job': dict(TUN)}
+    if secret:
+        out['active'] = run(['systemctl', 'is-active', 'playit'], 10).stdout.strip() == 'active'
+        rd = rundata(secret)
+        if rd:
+            out['tunnels'] = [{'address': t.get('display_address'), 'type': t.get('tunnel_type_display') or t.get('tunnel_type'),
+                               'to': ':'.join(f['value'] for f in (t.get('agent_config') or {}).get('fields', [])
+                                              if f.get('name') in ('local_ip', 'local_port')),
+                               'disabled': t.get('disabled_reason')} for t in rd.get('tunnels', [])]
+            out['pending'] = [p.get('status_msg') for p in rd.get('pending', [])]
+            out['notices'] = [n.get('message') for n in rd.get('notices', [])][:3]
+    return out
+
+
+def tunnel(a):
+    op = a.get('what') or 'status'
+    if op == 'connect':
+        if TUN['state'] == 'working':
+            return tunnel_status()
+        TUN.update(state='working', url='', error='', step='Готую…')
+        threading.Thread(target=tunnel_job, daemon=True).start()
+        time.sleep(3)
+        return tunnel_status()
+    if op == 'create':
+        secret = playit_secret()
+        if not secret:
+            _fail('Спершу підключи playit.gg')
+        tunnel_create(secret)
+        return tunnel_status()
+    if op == 'disconnect':
+        run(['systemctl', 'disable', '--now', 'playit'], 60)
+        if os.path.exists(PLAYIT_TOML):
+            os.remove(PLAYIT_TOML)
+        TUN.update(state='idle', url='', error='', step='')
+        TUN_CACHE.update(at=0, data=None)
+        return tunnel_status()
+    return tunnel_status()
+
+
 # ───────────────────────── свята за годинником ─────────────────────────
 DONE = set()
 
@@ -795,4 +966,6 @@ def handle(a):
         return upnp()
     if op == 'check':
         return check_outside()
+    if op == 'tunnel':
+        return tunnel(a)
     _fail('Невідома дія з Minecraft')

@@ -150,6 +150,19 @@ def demo_mc(req):
         return {'ok': True, 'wan': '100.72.14.3', 'cgnat': True}
     if op == 'check':
         return {'ok': True, 'ip': '93.170.1.2', 'online': False}
+    if op == 'tunnel':
+        w = req.get('what')
+        if w == 'connect':
+            m['tun'] = time.time()
+        if w == 'disconnect':
+            m.pop('tun', None)
+        t = m.get('tun')
+        if not t:
+            return {'ok': True, 'installed': False, 'claimed': False, 'job': {'state': 'idle'}}
+        if time.time() - t < 6:
+            return {'ok': True, 'installed': True, 'claimed': False, 'job': {'state': 'working', 'url': 'https://playit.gg/claim/3f9a1c2b7e', 'step': ''}}
+        return {'ok': True, 'installed': True, 'claimed': True, 'active': True, 'job': {'state': 'done'},
+                'tunnels': [{'address': 'hata-snowy.gl.joinmc.link', 'type': 'Minecraft Java', 'to': '127.0.0.1:25565', 'disabled': None}]}
     out = {'ok': True, 'port': 25565, 'lan': '192.168.3.200', 'job': {'state': 'done' if m['installed'] else 'idle', 'step': '', 'error': ''}}
     out.update(m)
     if m['installed']:

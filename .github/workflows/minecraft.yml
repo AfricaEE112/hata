@@ -20,6 +20,8 @@ jobs:
           HATA_MC_ROOT: ${{ runner.temp }}/mc
           HATA_MC_NOSYS: '1'
         run: HATA_MC_JAVA="$JAVA_HOME/bin/java" python3 apps/minecraft/tests/ci_server.py
+      - name: API playit.gg (тунель для друзів)
+        run: python3 apps/minecraft/tests/ci_playit.py
       - name: Журнал сервера
         if: always()
         run: tail -n 150 "${{ runner.temp }}/mc/server/logs/latest.log" || true
