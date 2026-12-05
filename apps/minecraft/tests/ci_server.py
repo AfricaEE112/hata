@@ -148,8 +148,12 @@ check('EasyAuth встановлено (або чесне попередженн
 p, text = boot(st2['jar'])
 if st2.get('auth_mods'):
     check('EasyAuth завантажився', 'easyauth' in text.lower(), '')
-wa = r('whitelist add NoLicense_Guy')
-check('білий список: гравець без ліцензії', 'Added' in wa or 'added' in wa.lower(), wa)
+mc.handle({'op': 'whitelist', 'nick': 'NoLicense_Guy', 'on': True})
+r('whitelist reload')
+wl = json.load(open(os.path.join(mc.SRV, 'whitelist.json')))
+check('білий список: гравець без ліцензії з точним ніком і UUID',
+      any(x['name'] == 'NoLicense_Guy' and x['uuid'] == mc.offline_uuid('NoLicense_Guy') for x in wl), str(wl))
+check('сервер бачить його в списку', 'NoLicense_Guy' in r('whitelist list'))
 mc.set_whitelist(False)
 check('білий список вимкнено', mc.props_read().get('white-list') == 'false')
 time.sleep(2)

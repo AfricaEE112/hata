@@ -983,6 +983,20 @@ def handle(a):
         return status(False)
     if op == 'whitelist':
         n, on = nick(a), bool(a.get('on'))
+        if on and props_read().get('online-mode') == 'false':
+            # без ліцензії сервер шукає нік у Mojang, не знаходить і пише його малими літерами — а UUID гравця
+            # рахується з ніка як є. Тож пишемо самі: точний нік і його offline-UUID.
+            path = os.path.join(SRV, 'whitelist.json')
+            try:
+                data = json.load(open(path))
+            except (OSError, ValueError):
+                data = []
+            data = [x for x in data if (x.get('name') or '').lower() != n.lower()] + [{'uuid': offline_uuid(n), 'name': n}]
+            with open(path, 'w') as fh:
+                json.dump(data, fh, indent=2)
+            chown()
+            r = rcon('whitelist reload')[0] if active() else ''
+            return dict(status(False), msg='%s може заходити (нік — саме так, з великими й малими літерами)' % n)
         r = rcon('whitelist %s %s' % ('add' if on else 'remove', n))[0]
         if on and 'does not exist' in r:
             _fail('Такого гравця немає в Minecraft (перевір нік). Для гравців без ліцензії спершу увімкни «пускати без ліцензії»')
