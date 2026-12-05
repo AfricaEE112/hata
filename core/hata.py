@@ -148,7 +148,12 @@ def demo_mc(req):
             m['xmx'] = req['xmx']
         if 'backups' in req:
             m['backupsOn'] = bool(req['backups'])
-    if op in ('tree', 'santa', 'gift', 'snow', 'fireworks', 'say', 'cmd'):
+    if op == 'events':
+        m['events'] = bool(req.get('on'))
+    if op == 'op' and req.get('on') and req.get('nick') not in m['ops']:
+        m['ops'].append(req.get('nick'))
+        return dict(m, ok=True, msg='%s — адмін' % req.get('nick'))
+    if op in ('tree', 'santa', 'gift', 'snow', 'fireworks', 'say', 'cmd', 'event'):
         return {'ok': True, 'msg': 'Executed (демо)'}
     if op == 'upnp':
         return {'ok': True, 'wan': '100.72.14.3', 'cgnat': True}
@@ -1135,7 +1140,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             op = str(d.get('op') or '')
             if op in ('status', 'versions') or not re.match(r'^[a-z]{2,12}$', op):
                 return self.json({'ok': False, 'error': 'Невідома дія'})
-            return self.json(gazda(dict(d, do='mc'), 900 if op in ('backup', 'upnp', 'winter', 'restart', 'stop', 'settings', 'offline') else 120))
+            return self.json(gazda(dict(d, do='mc'), 900 if op in ('backup', 'upnp', 'winter', 'restart', 'stop', 'settings', 'offline', 'op') else 120))
         if p == '/api/share':
             if d.get('op') == 'enable':
                 pw = str(d.get('password') or '')

@@ -9,6 +9,7 @@ assert vj['inheritsFrom'] == v['minecraft']
 mods = os.listdir(os.path.join(dot, 'hata', 'mods'))
 assert any(m.lower().startswith('sodium') for m in mods), mods
 assert any(m.lower().startswith('iris') for m in mods), mods
+assert any('xaero' in m.lower() for m in mods), ('мінімапа', mods)
 assert v.get('resourcepacks'), 'немає ресурспаків'
 opts = open(os.path.join(dot, 'options.txt'), encoding='utf-8').read()
 assert 'file/Hata - ' in opts, opts

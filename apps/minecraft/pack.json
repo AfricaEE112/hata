@@ -9,12 +9,14 @@
  "mods": [
   "sodium",
   "iris",
-  "ferrite-core"
+  "ferrite-core",
+  "xaeros-minimap"
  ],
  "resourcepacks": [
   "default-style-christmas-pack",
   "christmas-mobs",
-  "christmas-chests-all-year"
+  "christmas-chests-all-year",
+  "christmas-hat"
  ],
  "shaderpacks": [
   "complementary-reimagined"

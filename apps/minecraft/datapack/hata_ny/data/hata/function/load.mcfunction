@@ -2,3 +2,6 @@
 scoreboard objectives add podarunok trigger
 scoreboard objectives add hata.got dummy
 schedule function hata:second 1s replace
+# Сніжкова війна: скільки сніжок кинув кожен — у списку гравців (Tab)
+scoreboard objectives add snizhky minecraft.used:minecraft.snowball {text:"❄ Сніжки",color:"aqua"}
+scoreboard objectives setdisplay list snizhky

@@ -26,6 +26,21 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Жодних привілеїв ядра й лише звичайні для служб системні виклики (Java JIT потребує W+X пам'яті — MemoryDenyWriteExecute не можна)
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0027
+# Стелю пам'яті (MemoryHigh/MemoryMax) пише Хата в hata-mc.service.d/hata-memory.conf — від обраної в панелі пам'яті
 CPUWeight=80
 
 [Install]

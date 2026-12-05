@@ -45,7 +45,9 @@ UA = 'Hata/1.0 (github.com/AfricaEE112/hata; home server)'
 MANIFEST = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
 FABRIC = 'https://meta.fabricmc.net/v2/versions'
 MODRINTH = 'https://api.modrinth.com/v2/project/%s/version'
-MODS = [('lithium', 'Lithium'), ('ferrite-core', 'FerriteCore')]     # лише серверні: швидше й менше пам'яті, гра та сама
+MODS = [('lithium', 'Lithium'), ('ferrite-core', 'FerriteCore'),  # лише серверні — клієнтам нічого ставити:
+        ('tree-harvester', 'Tree Harvester'),                      # дерево падає цілком від сокири
+        ('snow-under-trees', 'Snow Under Trees')]                  # сніг і під деревами (у зимовому світі — скрізь)
 AUTH = 'easyauth'           # без ліцензії: пароль на нік (/register, /login), інакше будь-хто зайде під чужим ніком
 NICK = re.compile(r'^[A-Za-z0-9_]{3,16}$')
 NOT_LAND = ('ocean', 'nether', 'soul_sand', 'crimson', 'warped', 'basalt', 'end', 'the_void')
@@ -259,23 +261,40 @@ def mod_file(v):
     return next((x for x in v['files'] if x.get('primary')), v['files'][0])
 
 
+def resolve_mods(slugs, version):
+    """Моди з обов'язковими залежностями; закріплену залежність (мод вимагає саме таку версію) беремо саме її.
+    Повертає ({project_id: (slug, version_obj)}, [чого нема під цю версію])."""
+    chosen, pinned, missing, queue = {}, set(), [], [(x, None) for x in slugs]
+    while queue:
+        ref, pin = queue.pop(0)
+        v = get_json('https://api.modrinth.com/v2/version/%s' % pin) if pin else modrinth(ref, version)
+        if not v:
+            missing.append(ref)
+            continue
+        pid = v.get('project_id') or ref
+        if pid in chosen and (pid in pinned or not pin):
+            continue
+        chosen[pid] = (ref, v)
+        if pin:
+            pinned.add(pid)
+        queue += [(d['project_id'], d.get('version_id')) for d in v.get('dependencies') or []
+                  if d.get('dependency_type') == 'required' and d.get('project_id')]
+    return chosen, missing
+
+
 def install_auth(version):
     """EasyAuth і його обов'язкові залежності. Повертає назви файлів (щоб прибрати, коли ліцензія знову обов'язкова)."""
-    out, seen, queue = [], set(), [AUTH]
-    while queue:
-        slug = queue.pop(0)
-        if slug in seen:
-            continue
-        seen.add(slug)
-        v = modrinth(slug, version)
-        if not v:
-            if slug == AUTH:
-                return None
-            _fail('Для захисту паролем бракує %s під Minecraft %s' % (slug, version))
+    chosen, missing = resolve_mods([AUTH], version)
+    if AUTH in missing:
+        return None
+    if missing:
+        _fail('Для захисту паролем бракує %s під Minecraft %s' % (', '.join(missing), version))
+    out = []
+    for ref, v in chosen.values():
         f = mod_file(v)
-        download(f['url'], os.path.join(SRV, 'mods', f['filename']), sha512=(f.get('hashes') or {}).get('sha512'))
-        out.append(f['filename'])
-        queue += [d['project_id'] for d in v.get('dependencies') or [] if d.get('dependency_type') == 'required' and d.get('project_id')]
+        if not os.path.exists(os.path.join(SRV, 'mods', f['filename'])):
+            download(f['url'], os.path.join(SRV, 'mods', f['filename']), sha512=(f.get('hashes') or {}).get('sha512'))
+            out.append(f['filename'])
     return out
 
 
@@ -429,8 +448,29 @@ def default_xmx():
 
 
 def write_env(st):
+    xmx = st.get('xmx') or default_xmx()
     with open(ENVF, 'w') as f:
-        f.write('JAVA=%s\nXMX=%s\nJAR=%s\n' % (st['java'], st.get('xmx') or default_xmx(), st['jar']))
+        f.write('JAVA=%s\nXMX=%s\nJAR=%s\n' % (st['java'], xmx, st['jar']))
+    if NOSYS:
+        return
+    # стеля пам'яті для всієї служби: Java понад -Xmx бере ще ~0,5–1 ГБ; більше — не віддаємо, щоб не задушити Хату й VidBox
+    gb = int(xmx.rstrip('G'))
+    d = '/etc/systemd/system/%s.d' % UNIT
+    os.makedirs(d, exist_ok=True)
+    conf = '[Service]\n# Записує Хата (пам\'ять сервера Minecraft у панелі)\nMemoryHigh=%dM\nMemoryMax=%dM\n' % (gb * 1024 + 768, gb * 1024 + 1536)
+    path = os.path.join(d, 'hata-memory.conf')
+    if read_file(path) != conf:
+        with open(path, 'w') as f:
+            f.write(conf)
+        run(['systemctl', 'daemon-reload'], 60)
+
+
+def read_file(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
 
 
 def chown():
@@ -480,21 +520,19 @@ def prepare(version=None, winter=True, xmx=None):
             (loaders[0]['loader']['version'] if loaders else None)
         inst = next((x['version'] for x in installers if x.get('stable')), None)
         if loader and inst:
-            found = []
-            for slug, title in MODS:
-                q = '?game_versions=%s&loaders=%s' % (urllib.request.quote(json.dumps([version])),
-                                                       urllib.request.quote(json.dumps(['fabric'])))
-                vs = [v for v in get_json(MODRINTH % slug + q) if v.get('version_type') == 'release'] or []
-                if vs:
-                    f = next((x for x in vs[0]['files'] if x.get('primary')), vs[0]['files'][0])
-                    found.append((title, vs[0]['version_number'], f))
-            if found:                       # без жодного мода Fabric нічого не дає — тоді не ускладнюємо
-                step('Завантажую Fabric %s і %s…' % (loader, ', '.join(t for t, _, _ in found)))
+            titles = dict(MODS)
+            chosen, missing = resolve_mods([m for m, _ in MODS], version)
+            if missing:
+                step('Немає під %s (пропускаю): %s' % (version, ', '.join(missing)))
+            if any(ref in titles for ref, _ in chosen.values()):    # без жодного мода Fabric нічого не дає
+                step('Завантажую Fabric %s і моди…' % loader)
                 launch = os.path.join(SRV, 'fabric-server-launch.jar')
                 download('%s/loader/%s/%s/%s/server/jar' % (FABRIC, version, loader, inst), launch)
-                for title, ver, f in found:
+                for ref, v in chosen.values():
+                    f = mod_file(v)
                     download(f['url'], os.path.join(SRV, 'mods', f['filename']), sha512=(f.get('hashes') or {}).get('sha512'))
-                    mods.append('%s %s' % (title, ver))
+                    if ref in titles:
+                        mods.append('%s %s' % (titles[ref], v['version_number']))
                 st['fabric'] = loader
     except Exception as e:           # Fabric — лише прискорення; без нього сервер однаково працює
         step('Fabric не вдався (%s) — буде чиста ваніль' % str(e)[:120])
@@ -897,6 +935,89 @@ def tunnel(a):
     return tunnel_status()
 
 
+# ───────────────────────── адміни ─────────────────────────
+
+def set_admin(n, on):
+    """Адмін за ніком — навіть якщо гравця немає в списку. Без ліцензії сервер, не знайшовши нік у Mojang, записав би його
+    малими літерами з чужим UUID; тому: гравець онлайн → op через RCON (сервер знає його точний профіль), інакше —
+    у ops.json з offline-UUID і в чергу: щойно зайде, Хата дасть op через RCON (ops.json сервер читає лише при старті)."""
+    st = state()
+    pend = [x for x in st.get('pending_ops', []) if x.lower() != n.lower()]
+    offline = props_read().get('online-mode') == 'false'
+    online = [x.lower() for x in ((players() or {}).get('names') or [])] if active() else []
+    if not on:
+        st['pending_ops'] = pend
+        save(st)
+        _ops_file(n, None)
+        return rcon('deop %s' % n)[0] if active() else 'Знято (діє після запуску сервера)'
+    if active() and (not offline or n.lower() in online):
+        r = rcon('op %s' % n)[0]
+        if 'does not exist' in r:
+            _fail('Такого гравця немає в Minecraft. Якщо він без ліцензії — увімкни «пускати без ліцензії»')
+        return r
+    if offline:
+        _ops_file(n, offline_uuid(n))
+    st['pending_ops'] = pend + [n]
+    save(st)
+    return '%s стане адміном, щойно зайде на сервер' % n
+
+
+def _ops_file(n, uid):
+    path = os.path.join(SRV, 'ops.json')
+    try:
+        data = json.load(open(path))
+    except (OSError, ValueError):
+        data = []
+    data = [x for x in data if (x.get('name') or '').lower() != n.lower()]
+    if uid:
+        data.append({'uuid': uid, 'name': n, 'level': 4, 'bypassesPlayerLimit': False})
+    with open(path, 'w') as fh:
+        json.dump(data, fh, indent=2)
+    chown()
+
+
+def apply_pending_ops():
+    st = state()
+    pend = st.get('pending_ops') or []
+    if not pend:
+        return
+    online = {x.lower(): x for x in ((players() or {}).get('names') or [])}
+    left = []
+    for n in pend:
+        if n.lower() in online:
+            rcon('op %s' % online[n.lower()])
+        else:
+            left.append(n)
+    if left != pend:
+        st['pending_ops'] = left
+        save(st)
+
+
+# ───────────────────────── випадкові новорічні події ─────────────────────────
+NEXT_EVENT = {'at': 0}
+
+
+def fire_event(what):
+    if what == 'sky_gift':
+        return rcon('execute as @r at @s run function hata:sky_gift')[0]
+    return rcon('execute as @r at @s run function hata:grinch')[0]
+
+
+def maybe_event(t, st):
+    """Поки хтось грає — раз на 35–70 хв: подарунок з неба (частіше) або Грінч (рідше, лише 10:00–23:00)."""
+    import random
+    now = time.time()
+    if not NEXT_EVENT['at']:
+        NEXT_EVENT['at'] = now + random.randint(35, 70) * 60
+        return
+    if now < NEXT_EVENT['at']:
+        return
+    NEXT_EVENT['at'] = now + random.randint(35, 70) * 60
+    if not 10 <= t.hour < 23 or not ((players() or {}).get('online')):
+        return
+    fire_event('grinch' if random.random() < 0.3 else 'sky_gift')
+
+
 # ───────────────────────── свята за годинником ─────────────────────────
 DONE = set()
 
@@ -924,6 +1045,10 @@ def tick(now=None):
                 DONE.add(key('gift'))
                 rcon('scoreboard players reset * hata.got',
                      'tellraw @a {text:"❄ Під ялинкою нові подарунки — /trigger podarunok",color:"aqua"}')
+            if st.get('events', True):
+                maybe_event(t, st)
+        if st.get('pending_ops') and t.second % 10 == 0:
+            apply_pending_ops()
         if st.get('backups', True) and t.hour == 5 and t.minute == 0 and key('bk') not in DONE:
             DONE.add(key('bk'))
             backup_now()
@@ -969,7 +1094,8 @@ def status(full=True):
                 'winterBuilt': os.path.isdir(os.path.join(PACKS, 'hata_winter')) or os.path.isdir(os.path.join(OFF, 'hata_winter')),
                 'ny': not os.path.isdir(os.path.join(OFF, 'hata_ny')), 'backupsOn': st.get('backups', True),
                 'props': dict({k: p.get(k, '') for k in EDITABLE}, motd=re.sub('\u00a7.', '', p.get('motd', ''))), 'mem': mem_used(),
-                'whitelist': read_list('whitelist.json'), 'ops': read_list('ops.json'),
+                'whitelist': read_list('whitelist.json'), 'ops': read_list('ops.json'), 'pendingOps': st.get('pending_ops') or [],
+                'events': st.get('events', True),
                 'whitelistOn': p.get('white-list', 'true') == 'true', 'offline': p.get('online-mode') == 'false',
                 'auth': bool(st.get('auth_mods')), 'fabricOn': os.path.basename(st.get('jar') or '') == 'fabric-server-launch.jar'})
     if full:
@@ -1023,9 +1149,20 @@ def handle(a):
         msg, moved = set_offline(bool(a.get('on')))
         return dict(status(False), msg=msg, moved=moved)
     if op == 'op':
-        n = nick(a)
-        r = rcon('%s %s' % ('op' if a.get('on') else 'deop', n))[0]
-        return dict(status(False), msg=r)
+        return dict(status(False), msg=set_admin(nick(a), bool(a.get('on'))))
+    if op == 'reinstall':              # оновити моди (і за бажанням версію), світ і налаштування лишаються
+        start_job(install_job, {'eula': True, 'version': a.get('version') or st['version'], 'winter': os.path.isdir(os.path.join(PACKS, 'hata_winter'))
+                                or os.path.isdir(os.path.join(OFF, 'hata_winter')), 'xmx': st.get('xmx')})
+        return status(False)
+    if op == 'events':
+        st['events'] = bool(a.get('on'))
+        save(st)
+        return status(False)
+    if op == 'event':
+        what = a.get('what')
+        if what not in ('sky_gift', 'grinch'):
+            _fail('Невідома подія')
+        return {'ok': True, 'msg': fire_event(what)}
     if op == 'tree':
         n = nick(a)
         r = rcon('execute at %s positioned ^ ^ ^4 align xyz run function hata:tree' % n)[0]

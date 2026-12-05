@@ -2,7 +2,7 @@ name: Хата — Minecraft
 
 on:
   push:
-    paths: ['apps/minecraft/**', '.github/workflows/minecraft.yml']
+    paths: ['apps/minecraft/**', '.github/workflows/minecraft.yml', 'core/systemd/hata-mc.service']
   workflow_dispatch:
 
 jobs:
@@ -20,6 +20,24 @@ jobs:
           HATA_MC_ROOT: ${{ runner.temp }}/mc
           HATA_MC_NOSYS: '1'
         run: HATA_MC_JAVA="$JAVA_HOME/bin/java" python3 apps/minecraft/tests/ci_server.py
+      - name: Сервер під справжньою службою systemd (пісочниця hata-mc.service)
+        env:
+          MC: ${{ runner.temp }}/mc
+        run: |
+          sed -e "s#/var/lib/hata-mc#$MC#g" -e "s#^User=hata-mc#User=$USER#" -e "s#^Group=hata-mc#Group=$(id -gn)#" \
+              -e "s#^ProtectHome=yes#ProtectHome=no#" core/systemd/hata-mc.service | sudo tee /etc/systemd/system/hata-mc-ci.service >/dev/null
+          sudo mkdir -p /etc/systemd/system/hata-mc-ci.service.d
+          printf '[Service]\nMemoryHigh=2816M\nMemoryMax=3584M\n' | sudo tee /etc/systemd/system/hata-mc-ci.service.d/mem.conf
+          sed -i 's/^XMX=.*/XMX=2G/' "$MC/env"
+          rm -f "$MC/server/logs/latest.log"
+          sudo systemctl daemon-reload
+          sudo systemctl start hata-mc-ci
+          for i in $(seq 1 90); do grep -q 'Done (' "$MC/server/logs/latest.log" 2>/dev/null && break; sleep 2; done
+          sudo systemctl status hata-mc-ci --no-pager | head -15
+          grep -q 'Done (' "$MC/server/logs/latest.log" || { sudo journalctl -u hata-mc-ci --no-pager | tail -60; exit 1; }
+          sudo journalctl -u hata-mc-ci --no-pager | grep -iE "seccomp|SIGSYS" && exit 1 || true
+          sudo systemctl stop hata-mc-ci
+          sudo systemctl show hata-mc-ci -p Result | grep -q success && echo "служба в пісочниці — OK"
       - name: API playit.gg (тунель для друзів)
         run: python3 apps/minecraft/tests/ci_playit.py
       - name: Журнал сервера

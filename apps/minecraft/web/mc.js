@@ -130,13 +130,20 @@ function mcDraw() {
         <button class="btn primary">Додати</button></form>
       <div id="mcWl" style="margin-top:8px"></div>
       <p class="note">★ — адмін: може /gamemode, /tp тощо.</p>
+      <form class="mc-row" id="mcOpF"><input class="mc-in" id="mcOpNick" placeholder="нік адміна" aria-label="Нік нового адміна" autocomplete="off" maxlength="16">
+        <button class="btn">Зробити адміном</button></form>
+      <div id="mcOps"></div>
       <div id="mcModes"></div>`, {id: 'mcPlayers'}) +
     win('свята', `
       <label class="mc-chk" style="margin-top:0"><input type="checkbox" id="mcNy" ${s.ny ? 'checked' : ''}><span>Новорічне
         <small>Щоденний подарунок (/trigger podarunok, оновлюється опівночі), відлік 10…1 і феєрверк о 00:00 1 січня. Ялинку й Миколая ставиш кнопками біля гравця вгорі.</small></span></label>
       ${s.winterBuilt ? `<label class="mc-chk"><input type="checkbox" id="mcWin" ${s.winter ? 'checked' : ''}><span>Зимовий світ
         <small>Сніг і лід у нових ділянках. Перемикання перезапускає сервер (~30 с).</small></span></label>` : ''}
-      <div class="acts" style="margin-top:12px"><button class="btn" data-mcdo="snow">Сніг зараз</button><button class="btn" data-mcdo="fireworks">Феєрверк для всіх</button></div>
+      <label class="mc-chk"><input type="checkbox" id="mcEv" ${s.events !== false ? 'checked' : ''}><span>Випадкові події
+        <small>Поки хтось грає, раз на 35–70 хв: Святий Миколай губить подарунок біля випадкового гравця, а зрідка (10:00–23:00) приходить Грінч — переможіть, і він віддасть украдене.</small></span></label>
+      <div class="acts" style="margin-top:12px"><button class="btn" data-mcdo="snow">Сніг зараз</button><button class="btn" data-mcdo="fireworks">Феєрверк для всіх</button>
+        <button class="btn ghost" data-mcev="sky_gift">Подарунок з неба</button><button class="btn ghost" data-mcev="grinch">Покликати Грінча</button></div>
+      <p class="note">Ще: у списку гравців (Tab) — хто кинув найбільше сніжок.</p>
       <form class="mc-row" id="mcSayF"><input class="mc-in" id="mcSay" placeholder="повідомлення всім у чат" aria-label="Повідомлення в чат" maxlength="200"><button class="btn">Написати</button></form>`, {c: 'red'}) +
     win('налаштування', `
       <div class="mc-form">
@@ -148,7 +155,8 @@ function mcDraw() {
         <label class="fld"><span>пам'ять</span><select id="mcXmx2">${['2G', '3G', '4G', '6G', '8G'].map(x => `<option value="${x}" ${s.xmx === x ? 'selected' : ''}>${x.replace('G', ' ГБ')}</option>`).join('')}</select></label>
         <label class="fld"><span>PvP</span><select id="mcPvp"><option value="true" ${p.pvp !== 'false' ? 'selected' : ''}>так</option><option value="false" ${p.pvp === 'false' ? 'selected' : ''}>ні</option></select></label>
       </div>
-      <div class="acts"><button class="btn primary" id="mcSave">Зберегти й перезапустити</button></div>
+      <div class="acts"><button class="btn primary" id="mcSave">Зберегти й перезапустити</button>
+        <button class="btn ghost" id="mcReinst" title="Свіжі версії модів сервера (Lithium, FerriteCore, Tree Harvester, Snow Under Trees…). Світ і налаштування лишаються.">Оновити моди сервера</button></div>
       <p class="note">Перезапуск — ~30 с, гравців викине, світ зберігається.</p>`, {c: 'yel'}) +
     win('копії світу', '<div id="mcBk"></div>') +
     win('консоль', `<pre class="mc-log" id="mcLog" aria-live="off"></pre>
@@ -180,6 +188,10 @@ function mcLive() {
       <button class="btn ghost" data-mcop="${esc(n)}" data-on="${(s.ops || []).includes(n) ? '' : '1'}">${(s.ops || []).includes(n) ? 'Зняти адміна' : 'Зробити адміном'}</button>
       <button class="btn ghost" data-mcwl="${esc(n)}" aria-label="Прибрати ${esc(n)}">Прибрати</button></div>`).join('')
     : '<p class="note" style="margin:0">Список порожній — додай свій нік і ніки друзів.</p>';
+  const extra = [...new Set([...(s.ops || []).filter(n => !wl.includes(n)), ...(s.pendingOps || [])])];
+  if ($('#mcOps')) $('#mcOps').innerHTML = extra.map(n => `<div class="mc-pl"><b>★ ${esc(n)}</b>
+      ${(s.pendingOps || []).includes(n) ? '<small style="color:var(--dim)">стане адміном, щойно зайде</small>' : ''}
+      <button class="btn ghost" data-mcop="${esc(n)}" data-on="">Зняти адміна</button></div>`).join('');
   if ($('#mcModes')) $('#mcModes').innerHTML = `
     <label class="mc-chk"><input type="checkbox" id="mcWlOn" ${s.whitelistOn ? 'checked' : ''}><span>Лише гравці зі списку
       <small>${s.whitelistOn ? 'Інших сервер не пускає.' : '<span style="color:var(--yel)">Вимкнено — зайде будь-хто, хто знає адресу.</span>'}</small></span></label>
@@ -259,6 +271,15 @@ function mcBind() {
     if (!MC.st.active) return toast('Спершу запусти сервер');
     mcAct({op: 'whitelist', nick: n, on: true}, `${n} може заходити`).then(r => { if (r && r.ok !== false) $('#mcNick').value = ''; });
   };
+  $('#mcOpF').onsubmit = e => {
+    e.preventDefault();
+    const n = $('#mcOpNick').value.trim();
+    if (!/^[A-Za-z0-9_]{3,16}$/.test(n)) return toast('Нік — 3–16 символів: латиниця, цифри, «_»');
+    mcAct({op: 'op', nick: n, on: true}, r => r.msg || `${n} — адмін`).then(r => { if (r && r.ok !== false) $('#mcOpNick').value = ''; });
+  };
+  $('#mcEv').onchange = e => mcAct({op: 'events', on: e.target.checked}, e.target.checked ? 'Випадкові події увімкнено' : 'Випадкові події вимкнено');
+  $$('#mcBody [data-mcev]').forEach(b => b.onclick = () => mcAct({op: 'event', what: b.dataset.mcev}, b.dataset.mcev === 'grinch' ? 'Грінч прийшов!' : 'Подарунок полетів', b));
+  $('#mcReinst').onclick = () => { if (confirm('Сервер зупиниться на 1–3 хв, завантажить свіжі моди й запуститься знову. Світ лишиться. Продовжити?')) mcAct({op: 'reinstall'}, 'Оновлюю моди — сторінка покаже, коли готово'); };
   $('#mcNy').onchange = e => mcAct({op: 'ny', on: e.target.checked}, e.target.checked ? 'Новорічне увімкнено' : 'Новорічне вимкнено');
   if ($('#mcWin')) $('#mcWin').onchange = e => {
     if (!confirm('Сервер перезапуститься (~30 с). Продовжити?')) { e.target.checked = !e.target.checked; return; }
