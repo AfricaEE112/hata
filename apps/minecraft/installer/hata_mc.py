@@ -111,7 +111,7 @@ def fetch(url, dest, sha512=None):
         with open(dest, 'rb') as f:
             if hashlib.sha512(f.read()).hexdigest() == sha512:
                 return False
-    data = http(url, 600)
+    data = http(url, 180)
     if sha512 and hashlib.sha512(data).hexdigest() != sha512:
         raise RuntimeError('Пошкоджений файл: ' + os.path.basename(dest))
     os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -515,7 +515,8 @@ def main(argv):
         global LOG
         if '--quiet' in argv:
             fh = open(logf, 'w', encoding='utf-8')
-            LOG = lambda m: (fh.write(m + '\n'), fh.flush())
+            LOG = lambda m: (fh.write(time.strftime('%H:%M:%S ') + m + '\n'), fh.flush())
+            LOG('старт, тека гри: ' + dot)
         try:
             r = sync(dot, pack_file)
             LOG(json.dumps(r, ensure_ascii=False))
@@ -528,4 +529,14 @@ def main(argv):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1:]))
+    try:
+        code = main(sys.argv[1:])
+    except Exception:                  # у віконному .exe необроблена помилка — це вікно, що чекає клацання; не можна
+        try:
+            os.makedirs(home_dir(), exist_ok=True)
+            with open(os.path.join(home_dir(), 'crash.log'), 'w', encoding='utf-8') as f:
+                f.write(traceback.format_exc())
+        except Exception:
+            pass
+        code = 1
+    sys.exit(code)

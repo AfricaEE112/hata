@@ -36,10 +36,11 @@ jobs:
         shell: bash
         run: |
           rm -rf "$RUNNER_TEMP/mc2"
-          ./apps/minecraft/installer/dist/HataMinecraft.exe --quiet --dot "$RUNNER_TEMP/mc2" --pack apps/minecraft/pack.json || true
-          cat "$LOCALAPPDATA/HataMinecraft/update.log" | tail -5
+          timeout 300 ./apps/minecraft/installer/dist/HataMinecraft.exe --quiet --dot "$RUNNER_TEMP/mc2" --pack apps/minecraft/pack.json || echo "код $?"
+          cat "$LOCALAPPDATA/HataMinecraft/update.log" || true
+          cat "$LOCALAPPDATA/HataMinecraft/crash.log" 2>/dev/null || true
           python apps/minecraft/installer/ci_check.py "$RUNNER_TEMP/mc2"
-          ./apps/minecraft/installer/dist/HataMinecraft.exe --uninstall --dot "$RUNNER_TEMP/mc2"
+          timeout 120 ./apps/minecraft/installer/dist/HataMinecraft.exe --uninstall --dot "$RUNNER_TEMP/mc2"
           test ! -d "$RUNNER_TEMP/mc2/hata" && echo "видалення OK"
       - name: Опублікувати (реліз mc-installer)
         if: github.ref == 'refs/heads/main'
