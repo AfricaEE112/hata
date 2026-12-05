@@ -82,27 +82,37 @@ def modrinth_version(slug, mc, loaders):
 
 
 def resolve(slugs, mc, loaders, kind):
-    """Моди/паки з обов'язковими залежностями. Повертає [(slug, file)] і список того, чого немає під цю версію."""
-    out, missing, seen, queue = [], [], set(), list(slugs)
+    """Моди/паки з обов'язковими залежностями. Повертає [(slug, file)] і список того, чого немає під цю версію.
+    Якщо мод вимагає конкретну версію залежності (Iris → певний Sodium), беремо саме її, а не найновішу —
+    інакше Fabric не запуститься («Incompatible mods found»)."""
+    chosen, order, missing = {}, [], []
+    queue = [(x, None) for x in slugs]
     while queue:
-        slug = queue.pop(0)
-        if slug in seen:
-            continue
-        seen.add(slug)
-        v = modrinth_version(slug, mc, loaders)
-        if not v and kind != 'mod':                # ресурспаки й шейдери часто працюють і з новішою грою
-            vs = get_json('%s/project/%s/version' % (MODRINTH, urllib.parse.quote(slug)))
-            v = next((x for x in vs if x.get('version_type') == 'release'), vs[0] if vs else None)
+        ref, pin = queue.pop(0)
+        if pin:
+            v = get_json('%s/version/%s' % (MODRINTH, pin))
+        else:
+            v = modrinth_version(ref, mc, loaders)
+            if not v and kind != 'mod':            # ресурспаки й шейдери часто працюють і з новішою грою
+                vs = get_json('%s/project/%s/version' % (MODRINTH, urllib.parse.quote(ref)))
+                v = next((x for x in vs if x.get('version_type') == 'release'), vs[0] if vs else None)
         if not v:
-            missing.append(slug)
+            missing.append(ref)
             continue
-        f = next((x for x in v['files'] if x.get('primary')), v['files'][0])
-        if any(x[1]['filename'] == f['filename'] for x in out):
-            continue
-        out.append((slug, f))
+        pid = v.get('project_id') or ref
+        if pid in chosen and (chosen[pid][2] or not pin):
+            continue                               # уже є (закріплена версія важливіша за «найновішу»)
+        if pid not in chosen:
+            order.append(pid)
+        chosen[pid] = (ref, v, bool(pin))
         if kind == 'mod':
-            queue += [d['project_id'] for d in v.get('dependencies') or []
+            queue += [(d['project_id'], d.get('version_id')) for d in v.get('dependencies') or []
                       if d.get('dependency_type') == 'required' and d.get('project_id')]
+    out = []
+    for pid in order:
+        ref, v, _ = chosen[pid]
+        f = next((x for x in v['files'] if x.get('primary')), v['files'][0])
+        out.append((ref, f))
     return out, missing
 
 

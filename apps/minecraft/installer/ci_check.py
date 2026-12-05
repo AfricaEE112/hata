@@ -14,4 +14,16 @@ opts = open(os.path.join(dot, 'options.txt'), encoding='utf-8').read()
 assert 'file/Hata - ' in opts, opts
 lp = json.load(open(os.path.join(dot, 'launcher_profiles.json'), encoding='utf-8'))
 assert lp['profiles']['hata']['lastVersionId'] == v['version']
+# Iris вимагає конкретний Sodium — перевіряємо, що стоїть саме він (інакше Fabric: «Incompatible mods found»)
+import urllib.request
+def gj(u):
+    return json.loads(urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'hata-ci'}), timeout=30).read())
+iris = [m for m in mods if m.lower().startswith('iris')][0]
+for ver in gj('https://api.modrinth.com/v2/project/iris/version?game_versions=%5B%22' + v['minecraft'] + '%22%5D&loaders=%5B%22fabric%22%5D'):
+    if any(f['filename'] == iris for f in ver['files']):
+        for d in ver['dependencies']:
+            if d.get('version_id') and d.get('dependency_type') == 'required':
+                need = [f['filename'] for f in gj('https://api.modrinth.com/v2/version/' + d['version_id'])['files']]
+                assert any(n in mods for n in need), ('потрібна', need, 'є', mods)
+                print('закріплена залежність Iris на місці:', need)
 print('OK')
