@@ -493,6 +493,11 @@ def gui(dot):
 
 
 def main(argv):
+    for st in (sys.stdout, sys.stderr):
+        try:
+            st.reconfigure(encoding='utf-8', errors='replace')
+        except Exception:
+            pass
     dot, pack_file = None, None
     if '--dot' in argv:
         dot = argv[argv.index('--dot') + 1]
