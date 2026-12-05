@@ -15,7 +15,7 @@ import threading
 import time
 
 ROOT_NAME = 'Копії Хати'
-SKIP_DIRS = {'thumbs', 'sprites', 'frames', 'prepared', 'demo-disks', '__pycache__', '.Trash-1000', '$RECYCLE.BIN',
+SKIP_DIRS = {'.hata-trash', 'thumbs', 'sprites', 'frames', 'prepared', 'demo-disks', '__pycache__', '.Trash-1000', '$RECYCLE.BIN',
              'System Volume Information', ROOT_NAME}
 SKIP_SUFFIX = ('-wal', '-shm', '.part', '.tmp', '.hata-part', '-journal')
 JOB = {'running': False}

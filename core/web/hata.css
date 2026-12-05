@@ -239,7 +239,73 @@ button.fm-name{font-weight:600}
 .up-p{display:flex;gap:10px;align-items:center;margin-top:6px}
 .up-p .note{white-space:nowrap;font-size:11.5px}
 .up-p .btn{min-height:30px;padding:0 10px}
-@media (max-width:720px){.fm-row{grid-template-columns:22px 18px minmax(0,1fr) 70px 40px}.fm-dt{display:none}}
+/* ── провідник ── */
+.fx{display:grid;grid-template-columns:210px minmax(0,1fr);gap:20px;align-items:start}
+.fx-side{display:flex;flex-direction:column;gap:2px;position:sticky;top:64px}
+.fx-h{font-size:11.5px;color:var(--faint);margin:12px 8px 4px;letter-spacing:.04em}
+.fx-d{display:flex;flex-direction:column;gap:4px;width:100%;text-align:left;padding:7px 8px;border-radius:6px;border:1px solid transparent;background:none;cursor:pointer;color:var(--fg);font-size:13px}
+.fx-d:hover{background:var(--off)}
+.fx-d.on{background:var(--off);border-color:var(--line);box-shadow:inset 2px 0 0 var(--acc)}
+.fx-d .segs i{height:5px}
+.fx-dn{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;font-weight:600;overflow-wrap:anywhere}
+.fx-df{font-size:11.5px;color:var(--dim)}
+.fx-tag{font-size:10.5px;font-weight:400;padding:0 5px;border-radius:3px;border:1px solid var(--line);color:var(--dim)}
+.fx-tag.zz{border-color:var(--vio);color:var(--vio)}
+.fx-fav{display:flex;align-items:center}
+.fx-fav .fx-x{min-height:28px;padding:0 8px;opacity:.6}
+.fx-main{min-width:0}
+.fx-main.busy{opacity:.55;transition:opacity .2s}
+.fx-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.fx-tools .sp{flex:1}
+.fx-tools .seg button{min-height:34px;min-width:38px;flex:none}
+.fx-tools .btn{min-height:34px;padding:0 12px}
+.fx-list.grid .fm-ic.k-dir{font-size:40px}
+.fx-ic-btn{min-height:34px;min-width:38px;padding:0 10px}
+.fx-q{flex:1 1 140px;max-width:300px;min-height:34px;padding:4px 10px;border-radius:6px;border:1px solid var(--line);background:var(--field);font-size:13px}
+.fx-list{position:relative;min-height:220px;padding-bottom:40px;outline:none;user-select:none;-webkit-user-select:none}
+.fx-list:focus-visible{outline:1px dashed var(--line);outline-offset:4px}
+.fx-head{display:grid;grid-template-columns:22px 22px minmax(0,1fr) 92px 78px 40px;gap:10px;padding:0 8px 6px;border-bottom:1px solid var(--line);font-size:12px}
+.fx-head .lnk{color:var(--dim);text-align:left;font-size:12px}.fx-head .lnk:nth-of-type(2),.fx-head .lnk:nth-of-type(3){text-align:right}
+.fx-head .lnk.on{color:var(--acc)}
+.fx-list .fm-row{grid-template-columns:22px 22px minmax(0,1fr) 92px 78px 40px;cursor:default;min-height:38px}
+.fx-list .fm-row.cur{outline:1px solid var(--acc);outline-offset:-1px}
+.fx-list .fm-row.cut{opacity:.5}
+.fm-name.d{font-weight:600}
+.fm-name small{display:block;font-size:11px;color:var(--faint);font-weight:400;overflow:hidden;text-overflow:ellipsis}
+.fx-more{min-height:30px;padding:0 8px;opacity:.5}
+.fm-row:hover .fx-more,.fm-row.on .fx-more{opacity:1}
+.fx-band{position:absolute;border:1px solid var(--acc);background:color-mix(in srgb,var(--acc) 14%,transparent);pointer-events:none;z-index:2}
+.fx-list.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px;align-content:start}
+.fx-list.grid .fm-row{display:flex;flex-direction:column;align-items:center;gap:6px;min-height:118px;padding:12px 6px 8px;border:1px solid var(--off);border-radius:6px;position:relative;text-align:center}
+.fx-list.grid .fm-row input[type=checkbox]{position:absolute;left:6px;top:6px}
+.fx-list.grid .fx-more{position:absolute;right:2px;top:2px}
+.fx-list.grid .fm-ic{font-size:30px;line-height:52px;height:52px}
+.fx-list.grid .fm-name{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:12.5px;word-break:break-word}
+.fx-list.grid .fm-dt{display:none}
+.fx-list.grid .fm-sz{text-align:center;font-size:11px}
+.fx-th{width:100%;height:52px;object-fit:cover;border-radius:4px}
+.fx-menu{position:fixed;z-index:30;min-width:240px;padding:5px;background:var(--bar);border:1px solid var(--line);border-radius:7px;box-shadow:0 8px 28px rgba(0,0,0,.35)}
+.fx-menu button{display:flex;justify-content:space-between;gap:18px;width:100%;min-height:34px;padding:0 10px;border:0;border-radius:5px;background:none;color:var(--fg);font-size:13px;cursor:pointer;text-align:left}
+.fx-menu button:hover,.fx-menu button:focus-visible{background:var(--off);outline:none}
+.fx-menu button.dng{color:var(--red)}
+.fx-menu kbd{font:inherit;font-size:11px;color:var(--faint)}
+.fx-menu hr{border:0;border-top:1px solid var(--off);margin:4px 2px}
+.fx-dlg{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.5)}
+.fx-dlg[hidden]{display:none}
+.fx-box{width:min(520px,100%);max-height:85vh;overflow:auto;padding:20px 22px;background:var(--bar);border:1px solid var(--line);border-radius:8px}
+.fx-box h3{margin:0 0 10px;font-size:15px}
+.fx-box p{margin:0 0 6px;color:var(--dim);overflow-wrap:anywhere}
+.fx-choices{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+.fx-choices .btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:48px;padding:6px 12px;text-align:left}
+.fx-choices small{color:var(--dim);font-size:11.5px}
+.fx-pk{display:flex;flex-direction:column;max-height:300px;overflow:auto;border:1px solid var(--off);border-radius:6px;padding:4px}
+.fx-pk-row{min-height:34px;padding:0 10px;text-align:left;border:0;border-radius:5px;background:none;color:var(--fg);cursor:pointer;font-size:13px}
+.fx-pk-row:hover{background:var(--off)}.fx-pk-row:disabled{opacity:.4;cursor:default}
+.fx-pknew{display:flex;gap:8px;margin-top:10px}.fx-pknew input{flex:1;padding:6px 10px;border-radius:6px;border:1px solid var(--line);background:var(--field)}
+.fld{display:flex;flex-direction:column;gap:6px}.fld input{padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--field)}
+@media (max-width:860px){.fx{grid-template-columns:1fr}.fx-side{position:static;flex-direction:row;overflow-x:auto;gap:6px;padding-bottom:6px}
+  .fx-side .fx-h{display:none}.fx-side .fx-d{flex:none;width:auto;min-width:130px;border-color:var(--line)}.fx-side .note{display:none}}
+@media (max-width:720px){.fx-list .fm-row,.fx-head{grid-template-columns:22px 18px minmax(0,1fr) 70px 36px}.fm-dt,.fx-head .lnk:nth-of-type(3){display:none}}
 
 /* ── будинок ── */
 .hnow{display:flex;flex-wrap:wrap;gap:16px 26px;align-items:center}

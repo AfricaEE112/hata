@@ -739,106 +739,523 @@ async function checkUpdates(force) {
 }
 
 // ───────────────────────── файли ─────────────────────────
-// Менеджер файлів на дисках Хати: перегляд, завантаження з браузера (файли й цілі теки, перетягуванням),
-// нова тека, перейменування, перенесення (вирізати → вставити), видалення. Плюс спільні папки (Samba).
-const FS = {path: '', data: null, sel: new Set(), clip: null, ren: null, uploads: [], active: 0, jobs: [], share: null};
+// Провідник по дисках Хати. Зліва — диски (роль, місце, чи спить), обране й кошик; посередині — тека списком або
+// плиткою; справа — «вибране» (розмір, дії), завантаження й фонові копіювання, спільні папки.
+// Як на комп'ютері: клік — вибрати, Ctrl/Shift+клік, рамка мишею, подвійний клік — відкрити, права кнопка — меню;
+// клавіші: стрілки, Enter, Backspace, Delete (у кошик; Shift+Delete — назавжди), F2, Ctrl+A/C/X/V, / — пошук.
+// На телефоні: дотик — відкрити, галочка — вибрати, довгий дотик чи «⋯» — меню.
+const FS = {path: '', data: null, sel: new Set(), cur: -1, anchor: -1, clip: null, ren: null, uploads: [], active: 0, jobs: [], share: null,
+  side: null, view: 'files', trash: null, q: '', info: null,
+  mode: (() => { try { return localStorage.getItem('hata_fm_mode') || 'list'; } catch (e) { return 'list'; } })(),
+  sort: (() => { try { return JSON.parse(localStorage.getItem('hata_fm_sort')) || {k: 'name', d: 1}; } catch (e) { return {k: 'name', d: 1}; } })()};
 const ICON = {dir: '▸', video: '▶', subs: '¶', image: '▣', audio: '♪', archive: '▤', file: '·'};
 const fdate = t => new Date(t * 1000).toLocaleDateString('uk-UA', {day: '2-digit', month: '2-digit', year: '2-digit'});
+const ftime = t => new Date(t * 1000).toLocaleString('uk-UA', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+const FKIND = {dir: 'тека', video: 'відео', subs: 'субтитри', image: 'зображення', audio: 'аудіо', archive: 'архів', file: 'файл'};
+const atRootFS = () => !(FS.data && FS.data.up);
 
 async function filesPage(path = FS.path) {
   stopPanel(); fromPanel = false;
   if (!$('.top nav a[data-files]')) { bar.hidden = false; if (LAST) panelTop(LAST); }
   $$('.top nav a').forEach(x => x.classList.toggle('on', x.dataset.k === '3'));
-  const r = await api('/api/files' + (path ? '?path=' + encodeURIComponent(path) : ''));
-  if (r.ok === false && path) return filesPage('');     // теки вже немає — на початок
-  FS.data = r; FS.path = r.path || ''; FS.sel.clear(); FS.ren = null;
+  FS.view = 'files';
+  if ($('#fxMain')) $('#fxMain').classList.add('busy');
+  const r = await api('/api/files' + (path ? '?path=' + encodeURIComponent(path) : ''), undefined, 60000);
+  if (r.ok === false && path) { toast(r.error); return filesPage(''); }    // теки вже немає — на початок
+  const moved = (r.path || '') !== FS.path;
+  FS.data = r; FS.path = r.path || '';
+  if (moved) { FS.sel.clear(); FS.cur = FS.anchor = -1; FS.q = ''; }
+  FS.ren = null;
   if (!FS.share) api('/api/share').then(x => { FS.share = x; drawShare(); });
+  sideLoad();
   drawFiles(); drawUploads(); drawShare();
-  window.scrollTo(0, 0);
+  if (moved) window.scrollTo(0, 0);
 }
+
+async function sideLoad() {
+  const r = await api('/api/files/side', undefined, 30000);
+  if (r.ok !== false) { FS.side = r; drawSide(); }
+}
+
+function frameFiles() {
+  if ($('#fm')) return;
+  app.innerHTML = `<div class="wrap wide"><div id="fmPrompt"></div><div class="cols">
+    ${win('файли', '<div class="fx"><aside class="fx-side" id="fxSide" aria-label="Диски й обране"></aside><div class="fx-main" id="fxMain"></div></div>', {n: '³', id: 'fm', cls: 'w9'})}
+    <div style="flex:1 1 300px;min-width:0">${win('вибране', '', {id: 'fxInfo'})}${win('завантаження', '', {c: 'yel', id: 'up'})}${win('спільні папки', '', {c: 'vio', id: 'smb'})}</div>
+  </div></div><div class="drop" id="drop" hidden><div><b>Відпусти, щоб завантажити</b><span id="dropTo"></span></div></div>
+  <div class="fx-menu" id="fxMenu" role="menu" hidden></div><div class="fx-dlg" id="fxDlg" hidden></div>
+  <input type="file" id="fPick" multiple hidden><input type="file" id="dPick" webkitdirectory hidden>`;
+  bindDrop();
+  $('#fPick').onchange = e => { queueFiles([...e.target.files].map(f => ({file: f, rel: f.name}))); e.target.value = ''; };
+  $('#dPick').onchange = e => { queueFiles([...e.target.files].map(f => ({file: f, rel: f.webkitRelativePath || f.name}))); e.target.value = ''; };
+  if (!FS.bound) {
+    FS.bound = true;
+    document.addEventListener('click', e => { if (!e.target.closest('#fxMenu')) hideMenu(); });
+    window.addEventListener('scroll', hideMenu, {passive: true});
+  }
+}
+
+// ── бічна панель ──
+function drawSide() {
+  if (!$('#fxSide')) return;
+  const s = FS.side || {disks: [], fav: [], trash: {n: 0}}, root = (FS.data && FS.data.root) || '/srv/disks';
+  const here = p => FS.view === 'files' && (FS.path === p || FS.path.startsWith(p + '/'));
+  const disks = s.disks.map(d => {
+    const pct = d.total ? (1 - d.free / d.total) * 100 : 0;
+    const tags = (d.roles || []).map(x => `<span class="fx-tag">${esc(x)}</span>`).join('') + (d.asleep ? '<span class="fx-tag zz" title="Диск спить — відкриття його розбудить (кілька секунд)">спить</span>' : '');
+    return `<button class="fx-d${here(d.path) ? ' on' : ''}" data-go="${esc(d.path)}" data-sleep="${d.asleep ? 1 : ''}" title="${esc(d.model || d.name)}">
+      <span class="fx-dn">${esc(d.name)}${tags}</span>${segs(pct, 16)}<span class="fx-df">вільно ${size(d.free)} з ${size(d.total)}</span></button>`;
+  }).join('') || '<p class="note" style="margin:4px 6px">Дисків ще немає — підключи їх у розділі «диски».</p>';
+  const fav = s.fav.map(p => `<div class="fx-fav"><button class="fx-d${here(p) && FS.path === p ? ' on' : ''}" data-go="${esc(p)}" title="${esc(p)}"><span class="fx-dn">★ ${esc(p.split('/').pop())}</span></button><button class="btn ghost fx-x" data-unfav="${esc(p)}" aria-label="Прибрати з обраного ${esc(p.split('/').pop())}">×</button></div>`).join('');
+  $('#fxSide').innerHTML = `<button class="fx-d${FS.view === 'files' && FS.path === root ? ' on' : ''}" data-go="${esc(root)}"><span class="fx-dn">усі диски</span></button>
+    <div class="fx-h">диски</div>${disks}
+    <div class="fx-h">обране</div>${fav || '<p class="note" style="margin:2px 6px 0;font-size:12px">Права кнопка на теці → «В обране».</p>'}
+    <div class="fx-h">кошик</div><button class="fx-d${FS.view === 'trash' ? ' on' : ''}" id="fxTrash"><span class="fx-dn">кошик${s.trash.n ? `<span class="fx-tag">${s.trash.n}</span>` : ''}</span>${s.trash.n ? `<span class="fx-df">${size(s.trash.size)}</span>` : ''}</button>`;
+  $$('#fxSide [data-go]').forEach(b => b.onclick = () => { if (b.dataset.sleep) toast('Диск прокидається — кілька секунд…'); filesPage(b.dataset.go); });
+  $$('#fxSide [data-unfav]').forEach(b => b.onclick = async () => { await api('/api/files', {op: 'fav', path: b.dataset.unfav, on: false}); sideLoad(); });
+  $('#fxTrash').onclick = trashPage;
+}
+
+// ── список ──
+function visItems() {
+  const items = ((FS.data && FS.data.items) || []).map((it, i) => ({...it, i}));
+  const q = FS.q.trim().toLowerCase(), {k, d} = FS.sort;
+  const f = q ? items.filter(x => x.name.toLowerCase().includes(q)) : items;
+  const cmp = k === 'size' ? (a, b) => a.size - b.size : k === 'mtime' ? (a, b) => a.mtime - b.mtime
+    : k === 'kind' ? (a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name, 'uk', {numeric: true})
+    : (a, b) => a.name.localeCompare(b.name, 'uk', {numeric: true, sensitivity: 'base'});
+  return f.sort((a, b) => (b.dir - a.dir) || cmp(a, b) * d);
+}
+const pathOfIt = it => FS.path + '/' + it.name;
 
 function drawFiles() {
-  const r = FS.data || {}, items = r.items || [], atRoot = !r.up;
-  if (!$('#fm')) {
-    app.innerHTML = `<div class="wrap wide"><div id="fmPrompt"></div><div class="cols">
-      ${win('файли', '', {n: '³', id: 'fm', cls: 'w9'})}
-      <div style="flex:1 1 340px;min-width:0">${win('завантаження', '', {c: 'yel', id: 'up'})}${win('спільні папки', '', {c: 'vio', id: 'smb'})}</div>
-    </div></div><div class="drop" id="drop" hidden><div><b>Відпусти, щоб завантажити</b><span id="dropTo"></span></div></div>
-    <input type="file" id="fPick" multiple hidden><input type="file" id="dPick" webkitdirectory hidden>`;
-    bindDrop();
-    $('#fPick').onchange = e => { queueFiles([...e.target.files].map(f => ({file: f, rel: f.name}))); e.target.value = ''; };
-    $('#dPick').onchange = e => { queueFiles([...e.target.files].map(f => ({file: f, rel: f.webkitRelativePath || f.name}))); e.target.value = ''; };
-  }
+  frameFiles();
+  const r = FS.data || {}, root = atRootFS();
   const rel = (r.path || '').slice((r.root || '').length).split('/').filter(Boolean);
-  $('#fmPrompt').innerHTML = prompt(r.path || '/srv/disks', 'ls');
+  $('#fmPrompt').innerHTML = prompt(r.path || '/srv/disks', FS.q ? `ls | grep -i ${FS.q}` : 'ls');
   const crumbs = `<nav class="crumbs fm-crumbs" aria-label="Шлях"><button class="lnk" data-cd="${esc(r.root || '')}">диски</button>` +
     rel.map((n, k) => `<span>/</span><button class="lnk" data-cd="${esc((r.root || '') + '/' + rel.slice(0, k + 1).join('/'))}">${esc(n)}</button>`).join('') + '</nav>';
-  const tools = atRoot ? '' : `<div class="fm-tools">
-      <button class="btn primary" id="upBtn">Завантажити файли</button><button class="btn" id="upDir">Цілу теку</button>
-      <button class="btn" id="mk">Нова тека</button><span class="sp"></span>
-      <span class="note" style="margin:0">вільно ${size(r.free)} з ${size(r.total)}</span></div>`;
-  const clip = FS.clip ? `<div class="fm-bar"><span>Переносимо: <b>${FS.clip.paths.length === 1 ? esc(FS.clip.paths[0].split('/').pop()) : FS.clip.paths.length + ' шт.'}</b></span><span class="sp"></span>
-      ${atRoot ? '<span class="note" style="margin:0">відкрий теку, куди перенести</span>' : '<button class="btn primary" id="paste">Вставити сюди</button>'}<button class="btn ghost" id="unclip">Скасувати</button></div>` : '';
-  const sel = FS.sel.size ? `<div class="fm-bar"><span>Вибрано: <b>${FS.sel.size}</b></span><span class="sp"></span>
-      <button class="btn" id="cut">Вирізати</button><button class="btn danger" id="del">Видалити</button><button class="btn ghost" id="unsel">Зняти</button></div>` : '';
-  const rows = items.map((it, k) => {
-    const path = (r.path || '') + '/' + it.name, on = FS.sel.has(path);
-    const name = FS.ren === path
-      ? `<form class="fm-ren" data-ren="${k}"><input value="${esc(it.name)}" aria-label="Нова назва" autofocus><button class="btn primary">OK</button></form>`
-      : it.dir ? `<button class="lnk fm-name" data-cd="${esc(path)}">${esc(it.name)}</button>`
-               : `<a class="fm-name" href="/api/files/dl?path=${encodeURIComponent(path)}" download>${esc(it.name)}</a>`;
-    return `<div class="fm-row${on ? ' on' : ''}">` +
-      (atRoot ? '<span></span>' : `<input type="checkbox" data-sel="${k}" ${on ? 'checked' : ''} aria-label="Вибрати ${esc(it.name)}">`) +
-      `<span class="fm-ic k-${it.kind}" aria-hidden="true">${ICON[it.kind] || '·'}</span>${name}` +
-      `<span class="fm-sz">${it.dir ? '' : size(it.size)}</span><span class="fm-dt">${fdate(it.mtime)}</span>` +
-      (atRoot ? '<span></span>' : `<span class="fm-act"><button class="btn ghost" data-rn="${k}" aria-label="Перейменувати ${esc(it.name)}" title="Перейменувати">✎</button></span>`) + '</div>';
-  }).join('');
-  const empty = atRoot ? '<p class="note">Дисків ще немає — підключи їх у панелі, блок «диски».</p>'
-    : '<div class="fm-empty">Тека порожня. Перетягни сюди файли чи теки з комп’ютера або натисни «Завантажити файли».</div>';
-  $('#fm .wbody').innerHTML = crumbs + tools + clip + sel +
-    (r.ok === false ? `<p class="err">${esc(r.error)}</p>` : '') +
-    (items.length ? `<div class="fm-list">${rows}</div>` : empty) +
-    (r.writable === false && !atRoot ? '<p class="note" style="color:var(--yel)">У цю теку Хата не має права писати.</p>' : '');
-  bindFiles();
+  const tools = `<div class="fx-tools">
+      <button class="btn ghost fx-ic-btn" id="fxUp" ${root ? 'disabled' : ''} aria-label="Вгору (Backspace)" title="Вгору (Backspace)">↑</button>
+      <input class="fx-q" id="fxQ" type="search" placeholder="Пошук у теці  /" value="${esc(FS.q)}" aria-label="Пошук у теці">
+      <div class="seg" role="group" aria-label="Вигляд"><button data-mode="list" class="${FS.mode === 'list' ? 'on' : ''}" title="Списком">☰</button><button data-mode="grid" class="${FS.mode === 'grid' ? 'on' : ''}" title="Плиткою">▦</button></div>
+      ${root ? '' : `<span class="sp"></span><button class="btn" id="mk" title="Нова тека">+ тека</button><button class="btn primary" id="upBtn" title="Завантажити файли з цього пристрою (теку з ПК — правою кнопкою або перетягни)">Завантажити</button>`}</div>`;
+  const clip = FS.clip ? `<div class="fm-bar"><span>${FS.clip.op === 'copy' ? 'Скопійовано' : 'Вирізано'}: <b>${FS.clip.paths.length === 1 ? esc(FS.clip.paths[0].split('/').pop()) : FS.clip.paths.length + ' шт.'}</b></span><span class="sp"></span>
+      ${root ? '<span class="note" style="margin:0">відкрий теку, куди вставити</span>' : '<button class="btn primary" id="paste">Вставити сюди</button>'}<button class="btn ghost" id="unclip">Скасувати</button></div>` : '';
+  $('#fxMain').classList.remove('busy');
+  $('#fxMain').innerHTML = crumbs + tools + clip + (r.ok === false ? `<p class="err">${esc(r.error)}</p>` : '') +
+    `<div id="fxList" class="fx-list ${FS.mode}" role="listbox" aria-multiselectable="true" aria-label="Файли" tabindex="0"></div>` +
+    (r.writable === false && !root ? '<p class="note" style="color:var(--yel)">У цю теку Хата не має права писати.</p>' : '');
+  drawList();
+  bindTools();
 }
 
-function bindFiles() {
-  const r = FS.data || {}, items = r.items || [];
-  const pathOf = k => (r.path || '') + '/' + items[k].name;
-  $$('[data-cd]').forEach(b => b.onclick = () => filesPage(b.dataset.cd));
-  $$('[data-sel]').forEach(c => c.onchange = () => { const p = pathOf(+c.dataset.sel); c.checked ? FS.sel.add(p) : FS.sel.delete(p); drawFiles(); });
-  $$('[data-rn]').forEach(b => b.onclick = () => { FS.ren = pathOf(+b.dataset.rn); drawFiles(); const i = $('.fm-ren input'); if (i) { i.focus(); i.setSelectionRange(0, i.value.replace(/\.[^.]+$/, '').length); } });
-  $$('[data-ren]').forEach(f => f.onsubmit = async e => {
-    e.preventDefault();
-    const x = await api('/api/files', {op: 'rename', path: pathOf(+f.dataset.ren), name: f.querySelector('input').value});
-    if (x.ok === false) return toast(x.error);
-    FS.ren = null; filesPage(FS.path);
-  });
+function drawList() {
+  const list = $('#fxList');
+  if (!list) return;
+  const items = visItems(), root = atRootFS(), {k: sk, d: sd} = FS.sort;
+  FS.vis = items;
+  const head = FS.mode === 'list' && items.length ? `<div class="fx-head" role="presentation"><span></span><span></span>` +
+    [['name', 'назва'], ['size', 'розмір'], ['mtime', 'змінено']].map(([k, l]) => `<button class="lnk${sk === k ? ' on' : ''}" data-sort="${k}">${l}${sk === k ? (sd > 0 ? ' ↑' : ' ↓') : ''}</button>`).join('') + '<span></span></div>' : '';
+  const rows = items.map((it, n) => {
+    const p = pathOfIt(it), on = FS.sel.has(p), cur = n === FS.cur;
+    const nm = FS.ren === p
+      ? `<form class="fm-ren" data-ren="${n}"><input value="${esc(it.name)}" aria-label="Нова назва"><button class="btn primary">OK</button></form>`
+      : `<span class="fm-name${it.dir ? ' d' : ''}" title="${esc(it.name)}">${esc(it.name)}</span>`;
+    const thumb = FS.mode === 'grid' && it.kind === 'image' ? `<img class="fx-th" loading="lazy" alt="" src="/api/files/dl?path=${encodeURIComponent(p)}">` : '';
+    return `<div class="fm-row${on ? ' on' : ''}${cur ? ' cur' : ''}${FS.clip && FS.clip.op === 'move' && FS.clip.paths.includes(p) ? ' cut' : ''}" data-n="${n}" role="option" aria-selected="${on}">` +
+      (root ? '<span></span>' : `<input type="checkbox" data-sel="${n}" ${on ? 'checked' : ''} aria-label="Вибрати ${esc(it.name)}" tabindex="-1">`) +
+      (thumb || `<span class="fm-ic k-${it.kind}" aria-hidden="true">${ICON[it.kind] || '·'}</span>`) + nm +
+      `<span class="fm-sz">${it.dir ? '' : size(it.size)}</span><span class="fm-dt">${fdate(it.mtime)}</span>` +
+      `<button class="btn ghost fx-more" data-more="${n}" aria-label="Дії з ${esc(it.name)}" tabindex="-1">⋯</button></div>`;
+  }).join('');
+  const empty = root ? '<p class="note">Дисків ще немає — підключи їх у розділі «диски».</p>'
+    : FS.q ? `<div class="fm-empty">У цій теці немає нічого з «${esc(FS.q)}».</div>`
+    : '<div class="fm-empty">Тека порожня. Перетягни сюди файли чи теки з комп’ютера або натисни «Завантажити».</div>';
+  list.innerHTML = items.length ? head + rows : empty;
+  bindList();
+  drawInfo();
+}
+
+function selPaths() { return [...FS.sel]; }
+function selItems() { return (FS.vis || []).filter(it => FS.sel.has(pathOfIt(it))); }
+function setSel(paths, cur) { FS.sel = new Set(paths); if (cur !== undefined) FS.cur = cur; FS.ren = null; drawList(); }
+
+function bindTools() {
+  $$('#fxMain [data-cd]').forEach(b => b.onclick = () => filesPage(b.dataset.cd));
+  $('#fxUp').onclick = () => FS.data && FS.data.up && filesPage(FS.data.up);
+  $('#fxQ').oninput = e => { FS.q = e.target.value; FS.cur = -1; drawList(); $('#fmPrompt').innerHTML = prompt(FS.path || '/srv/disks', FS.q ? `ls | grep -i ${FS.q}` : 'ls'); };
+  $('#fxQ').onkeydown = e => { if (e.key === 'Escape') { e.target.value = FS.q = ''; drawList(); $('#fxList').focus(); } if (e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); $('#fxList').focus(); moveCur(0, false); } };
+  $$('#fxMain [data-mode]').forEach(b => b.onclick = () => { FS.mode = b.dataset.mode; try { localStorage.setItem('hata_fm_mode', FS.mode); } catch (e) {} drawFiles(); });
   if ($('#upBtn')) $('#upBtn').onclick = () => $('#fPick').click();
   if ($('#upDir')) $('#upDir').onclick = () => $('#dPick').click();
-  if ($('#mk')) $('#mk').onclick = async () => {
-    const n = window.prompt('Назва нової теки:');
-    if (!n) return;
-    const x = await api('/api/files', {op: 'mkdir', dir: FS.path, name: n});
-    x.ok === false ? toast(x.error) : filesPage(FS.path);
-  };
-  if ($('#unsel')) $('#unsel').onclick = () => { FS.sel.clear(); drawFiles(); };
-  if ($('#cut')) $('#cut').onclick = () => { FS.clip = {paths: [...FS.sel]}; FS.sel.clear(); drawFiles(); toast('Відкрий теку, куди перенести, і натисни «Вставити сюди»'); };
+  if ($('#mk')) $('#mk').onclick = newFolder;
+  if ($('#paste')) $('#paste').onclick = paste;
   if ($('#unclip')) $('#unclip').onclick = () => { FS.clip = null; drawFiles(); };
-  if ($('#paste')) $('#paste').onclick = async () => {
-    const b = $('#paste'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Переношу…';
-    const x = await api('/api/files', {op: 'move', paths: FS.clip.paths, dir: FS.path}, 300000);
-    if (x.ok === false) { toast(x.error); b.disabled = false; b.textContent = 'Вставити сюди'; return; }
-    FS.clip = null;
-    if (x.job) { toast('Між дисками — копіюю у фоні, прогрес праворуч'); pollJobs(); } else { toast('Перенесено'); api('/api/files', {op: 'rescan'}); }
-    filesPage(FS.path);
+}
+
+function bindList() {
+  const list = $('#fxList'), items = FS.vis || [];
+  $$('#fxList [data-sort]').forEach(b => b.onclick = () => {
+    const k = b.dataset.sort;
+    FS.sort = {k, d: FS.sort.k === k ? -FS.sort.d : (k === 'name' ? 1 : -1)};
+    try { localStorage.setItem('hata_fm_sort', JSON.stringify(FS.sort)); } catch (e) {}
+    drawList();
+  });
+  $$('#fxList [data-sel]').forEach(c => c.onclick = e => {
+    e.stopPropagation();
+    const n = +c.dataset.sel, p = pathOfIt(items[n]);
+    c.checked ? FS.sel.add(p) : FS.sel.delete(p); FS.cur = FS.anchor = n; drawList();
+  });
+  $$('#fxList [data-more]').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    const n = +b.dataset.more, p = pathOfIt(items[n]);
+    if (!FS.sel.has(p)) setSel([p], n);
+    const r = b.getBoundingClientRect(); showMenu(r.right - 10, r.bottom, 'item');
+  });
+  $$('#fxList .fm-row').forEach(row => {
+    const n = +row.dataset.n, it = items[n], p = pathOfIt(it);
+    row.onclick = e => {
+      if (e.target.closest('form,input,button')) return;
+      if (TOUCH && !FS.sel.size) return openIt(it);
+      if (e.shiftKey && FS.anchor >= 0) {
+        const [a, b] = [Math.min(FS.anchor, n), Math.max(FS.anchor, n)];
+        const add = items.slice(a, b + 1).map(pathOfIt);
+        setSel(e.ctrlKey || e.metaKey ? [...FS.sel, ...add] : add, n);
+      } else if (e.ctrlKey || e.metaKey || TOUCH) {
+        FS.sel.has(p) ? FS.sel.delete(p) : FS.sel.add(p); FS.cur = FS.anchor = n; drawList();
+      } else { FS.anchor = n; setSel([p], n); }
+    };
+    row.ondblclick = e => { if (!e.target.closest('form,input,button')) openIt(it); };
+    row.oncontextmenu = e => { e.preventDefault(); if (!FS.sel.has(p)) { FS.anchor = n; setSel([p], n); } showMenu(e.clientX, e.clientY, 'item'); };
+    let lp;
+    row.addEventListener('touchstart', e => { lp = setTimeout(() => { lp = null; if (!FS.sel.has(p)) setSel([p], n); const t = e.touches[0]; showMenu(t.clientX, t.clientY, 'item'); }, 550); }, {passive: true});
+    ['touchend', 'touchmove', 'touchcancel'].forEach(ev => row.addEventListener(ev, () => clearTimeout(lp), {passive: true}));
+  });
+  $$('#fxList [data-ren]').forEach(f => {
+    const i = f.querySelector('input'); i.focus(); i.setSelectionRange(0, i.value.replace(/\.[^.]+$/, '').length || i.value.length);
+    i.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); FS.ren = null; drawList(); list.focus(); } };
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const x = await api('/api/files', {op: 'rename', path: pathOfIt(items[+f.dataset.ren]), name: i.value});
+      if (x.ok === false) return toast(x.error);
+      FS.ren = null; FS.sel = new Set([x.path]); filesPage(FS.path);
+    };
+  });
+  list.oncontextmenu = e => { if (e.target.closest('.fm-row')) return; e.preventDefault(); if (!atRootFS()) showMenu(e.clientX, e.clientY, 'bg'); };
+  // рамка мишею з порожнього місця
+  list.onmousedown = e => {
+    if (e.button !== 0 || e.target.closest('.fm-row,.fx-head,button,input') || TOUCH) return;
+    const box = list.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY, base = e.ctrlKey || e.metaKey ? new Set(FS.sel) : new Set();
+    const band = document.createElement('div'); band.className = 'fx-band'; list.appendChild(band);
+    const rows = $$('#fxList .fm-row').map(r => [r, r.getBoundingClientRect()]);
+    let moved = false;
+    const mm = ev => {
+      const l = Math.max(box.left, Math.min(x0, ev.clientX)), t = Math.min(y0, ev.clientY), rr = Math.min(box.right, Math.max(x0, ev.clientX)), b = Math.max(y0, ev.clientY);
+      if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) > 4) moved = true;
+      Object.assign(band.style, {left: l - box.left + 'px', top: t - box.top + list.scrollTop + 'px', width: rr - l + 'px', height: b - t + 'px'});
+      const s = new Set(base);
+      rows.forEach(([row, rc]) => { const hit = rc.left < rr && rc.right > l && rc.top < b && rc.bottom > t; row.classList.toggle('on', hit || base.has(pathOfIt(items[+row.dataset.n]))); if (hit) s.add(pathOfIt(items[+row.dataset.n])); });
+      FS.bandSel = s;
+    };
+    const mu = () => {
+      document.removeEventListener('mousemove', mm); document.removeEventListener('mouseup', mu); band.remove();
+      if (moved) { FS.sel = FS.bandSel || base; drawList(); } else if (FS.sel.size) { FS.sel.clear(); drawList(); }
+      FS.bandSel = null; list.focus();
+    };
+    document.addEventListener('mousemove', mm); document.addEventListener('mouseup', mu);
+    e.preventDefault();
   };
-  if ($('#del')) $('#del').onclick = async () => {
-    const n = FS.sel.size;
-    if (!confirm(`Видалити ${n === 1 ? '«' + [...FS.sel][0].split('/').pop() + '»' : n + ' шт.'} назавжди? Кошика немає — повернути не вийде.`)) return;
-    const x = await api('/api/files', {op: 'delete', paths: [...FS.sel]}, 300000);
-    x.ok === false ? toast(x.error) : toast(`Видалено: ${x.deleted}`);
-    filesPage(FS.path);
+}
+
+function openIt(it) {
+  const p = pathOfIt(it);
+  if (it.dir) return filesPage(p);
+  const a = document.createElement('a'); a.href = '/api/files/dl?path=' + encodeURIComponent(p); a.download = it.name; a.click();
+}
+
+function moveCur(delta, extend) {
+  const items = FS.vis || [];
+  if (!items.length) return;
+  let n = FS.cur < 0 ? (delta < 0 ? items.length - 1 : 0) : Math.max(0, Math.min(items.length - 1, FS.cur + delta));
+  if (extend) {
+    if (FS.anchor < 0) FS.anchor = FS.cur < 0 ? n : FS.cur;
+    const [a, b] = [Math.min(FS.anchor, n), Math.max(FS.anchor, n)];
+    setSel(items.slice(a, b + 1).map(pathOfIt), n);
+  } else { FS.anchor = n; setSel([pathOfIt(items[n])], n); }
+  const row = $(`#fxList .fm-row[data-n="${n}"]`);
+  if (row) row.scrollIntoView({block: 'nearest'});
+}
+const gridCols = () => { const rows = $$('#fxList .fm-row'); if (FS.mode !== 'grid' || rows.length < 2) return 1; const y = rows[0].offsetTop; return Math.max(1, rows.findIndex(r => r.offsetTop !== y)) || rows.length; };
+
+document.addEventListener('keydown', e => {
+  if (!$('#fm') || typing() || !$('#fxDlg').hidden) return;
+  const mod = e.ctrlKey || e.metaKey, k = e.key;
+  if (k === 'Escape') { hideMenu(); if (FS.sel.size) { FS.sel.clear(); drawList(); } return; }
+  if (FS.view === 'trash') return;
+  if (k === '/' || (mod && k === 'f')) { e.preventDefault(); $('#fxQ').focus(); return; }
+  if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(k)) {
+    e.preventDefault();
+    const c = gridCols(), d = {ArrowDown: c, ArrowUp: -c, ArrowLeft: c > 1 ? -1 : 0, ArrowRight: c > 1 ? 1 : 0, Home: -1e6, End: 1e6}[k];
+    if (d) moveCur(d, e.shiftKey);
+    return;
+  }
+  const items = FS.vis || [];
+  if (k === 'Enter' && FS.cur >= 0 && items[FS.cur]) { e.preventDefault(); return openIt(items[FS.cur]); }
+  if (k === 'Backspace') { e.preventDefault(); if (FS.data && FS.data.up) filesPage(FS.data.up); return; }
+  if (atRootFS()) return;
+  if (mod && k.toLowerCase() === 'a') { e.preventDefault(); setSel(items.map(pathOfIt)); return; }
+  if (mod && k.toLowerCase() === 'c' && FS.sel.size) { e.preventDefault(); return clipSet('copy'); }
+  if (mod && k.toLowerCase() === 'x' && FS.sel.size) { e.preventDefault(); return clipSet('move'); }
+  if (mod && k.toLowerCase() === 'v' && FS.clip) { e.preventDefault(); return paste(); }
+  if (k === 'Delete' && FS.sel.size) { e.preventDefault(); return removeSel(e.shiftKey); }
+  if (k === 'F2' && FS.sel.size === 1) { e.preventDefault(); return startRename(); }
+});
+
+// ── меню (права кнопка, довгий дотик, «⋯») ──
+function showMenu(x, y, kind) {
+  const m = $('#fxMenu'), its = selItems(), one = its.length === 1 ? its[0] : null, root = atRootFS();
+  const ent = [];
+  if (kind === 'item' && its.length) {
+    if (one) ent.push(['open', one.dir ? 'Відкрити' : 'Завантажити', 'Enter']);
+    if (!one || one.dir || its.length > 1) ent.push(['zip', 'Завантажити zip-архівом', '']);
+    ent.push('-', ['copy', 'Копіювати', 'Ctrl+C'], ['cut', 'Вирізати', 'Ctrl+X']);
+    if (FS.clip && one && one.dir) ent.push(['pasteIn', 'Вставити в цю теку', '']);
+    ent.push(['copyTo', 'Копіювати в…', ''], ['moveTo', 'Перемістити в…', '']);
+    if (one) ent.push('-', ['ren', 'Перейменувати', 'F2']);
+    if (one && one.dir) ent.push(['fav', (FS.side && FS.side.fav.includes(pathOfIt(one))) ? 'Прибрати з обраного' : 'В обране', '']);
+    if (!root) ent.push('-', ['trash', 'У кошик', 'Delete'], ['forever', 'Видалити назавжди', 'Shift+Delete']);
+  } else {
+    if (FS.clip) ent.push(['paste', 'Вставити сюди', 'Ctrl+V']);
+    ent.push(['mk', 'Нова тека', ''], ['up', 'Завантажити файли', ''], ['upd', 'Завантажити теку з ПК', '']);
+    if ((FS.vis || []).length) ent.push('-', ['all', 'Вибрати все', 'Ctrl+A']);
+  }
+  m.innerHTML = ent.map(e => e === '-' ? '<hr>' : `<button role="menuitem" data-act="${e[0]}" class="${e[0] === 'forever' || e[0] === 'trash' ? 'dng' : ''}"><span>${e[1]}</span><kbd>${e[2]}</kbd></button>`).join('');
+  m.hidden = false;
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(6, Math.min(x, innerWidth - w - 6)) + 'px';
+  m.style.top = Math.max(6, Math.min(y, innerHeight - h - 6)) + 'px';
+  $$('#fxMenu [data-act]').forEach(b => b.onclick = e => { e.stopPropagation(); hideMenu(); menuAct(b.dataset.act); });
+  const first = m.querySelector('button'); if (first) first.focus();
+  m.onkeydown = e => {
+    const bs = $$('#fxMenu button'), i = bs.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length].focus(); }
+    if (e.key === 'Escape') { hideMenu(); $('#fxList').focus(); }
+  };
+}
+function hideMenu() { const m = $('#fxMenu'); if (m) m.hidden = true; }
+
+function menuAct(a) {
+  const its = selItems(), one = its[0];
+  if (a === 'open') return openIt(one);
+  if (a === 'zip') return zipSel();
+  if (a === 'copy') return clipSet('copy');
+  if (a === 'cut') return clipSet('move');
+  if (a === 'pasteIn') return paste(pathOfIt(one));
+  if (a === 'paste') return paste();
+  if (a === 'copyTo') return pickDir('copy');
+  if (a === 'moveTo') return pickDir('move');
+  if (a === 'ren') return startRename();
+  if (a === 'fav') { const p = pathOfIt(one); return api('/api/files', {op: 'fav', path: p, on: !(FS.side && FS.side.fav.includes(p))}).then(r => { if (r.ok === false) toast(r.error); sideLoad(); }); }
+  if (a === 'trash') return removeSel(false);
+  if (a === 'forever') return removeSel(true);
+  if (a === 'mk') return newFolder();
+  if (a === 'up') return $('#fPick').click();
+  if (a === 'upd') return $('#dPick').click();
+  if (a === 'all') return setSel((FS.vis || []).map(pathOfIt));
+}
+
+function zipSel() {
+  const ps = selPaths();
+  if (!ps.length) return;
+  const a = document.createElement('a');
+  a.href = '/api/files/zip?' + ps.map(p => 'path=' + encodeURIComponent(p)).join('&'); a.click();
+  toast('Збираю zip — завантаження почнеться одразу, розмір стане відомий наприкінці');
+}
+function clipSet(op) {
+  FS.clip = {op, paths: selPaths()};
+  toast(op === 'copy' ? 'Скопійовано — відкрий теку й натисни Ctrl+V або «Вставити сюди»' : 'Вирізано — відкрий теку й натисни Ctrl+V або «Вставити сюди»');
+  drawFiles();
+}
+function startRename() { const it = selItems()[0]; if (!it) return; FS.ren = pathOfIt(it); drawList(); }
+
+// ── дії ──
+async function newFolder() {
+  const n = await dlgAsk('Нова тека', 'Назва теки', '');
+  if (!n) return;
+  const x = await api('/api/files', {op: 'mkdir', dir: FS.path, name: n});
+  if (x.ok === false) return toast(x.error);
+  FS.sel = new Set([x.path]); filesPage(FS.path);
+}
+
+async function removeSel(forever) {
+  const ps = selPaths(), n = ps.length;
+  if (!n) return;
+  const what = n === 1 ? '«' + ps[0].split('/').pop() + '»' : n + ' шт.';
+  if (forever && !await dlgConfirm('Видалити назавжди?', `${what} буде видалено без кошика — повернути не вийде.`, 'Видалити назавжди', true)) return;
+  let x = await api('/api/files', {op: 'delete', paths: ps, forever}, 300000);
+  if (x.noTrash) {
+    if (!await dlgConfirm('Кошика тут немає', x.error + ' Видалити назавжди?', 'Видалити назавжди', true)) return;
+    x = await api('/api/files', {op: 'delete', paths: ps, forever: true}, 300000);
+  }
+  if (x.ok === false) return toast(x.error);
+  toast(x.deleted !== undefined ? `Видалено назавжди: ${what}` : `У кошику: ${what} — відновити можна 30 днів`);
+  FS.sel.clear(); filesPage(FS.path);
+}
+
+async function paste(dir) {
+  if (!FS.clip) return;
+  const ok = await transfer(FS.clip.op, FS.clip.paths, dir || FS.path);
+  if (ok && FS.clip.op === 'move') FS.clip = null;
+  filesPage(FS.path);
+}
+
+// Копіювати чи перенести; якщо в теці вже є таке — спитати, що робити.
+async function transfer(op, paths, dir, conflict = 'ask') {
+  let x = await api('/api/files', {op, paths, dir, conflict}, 300000);
+  if (x.conflicts) {
+    const c = x.conflicts, names = c.slice(0, 5).map(n => '«' + esc(n) + '»').join(', ') + (c.length > 5 ? ` і ще ${c.length - 5}` : '');
+    const ch = await dlgChoice(c.length === 1 ? 'Таке вже є' : `Уже є: ${c.length}`, `У «${esc(dir.split('/').pop())}» уже є ${names}.`,
+      [['keep', 'Лишити обидва', 'нове отримає назву «… (2)»'], ['replace', 'Замінити', 'старе піде в кошик'], ['skip', 'Пропустити', 'такі не чіпати']]);
+    if (!ch) return false;
+    x = await api('/api/files', {op, paths, dir, conflict: ch}, 300000);
+  }
+  if (x.ok === false) { toast(x.error); return false; }
+  if (x.job) { toast(op === 'copy' ? 'Копіюю у фоні — прогрес праворуч' : 'Переношу між дисками у фоні — прогрес праворуч'); pollJobs(); }
+  else toast(op === 'copy' ? 'Скопійовано' : x.n === 0 ? 'Нічого не змінилось' : 'Перенесено');
+  api('/api/files', {op: 'rescan'});
+  return true;
+}
+
+// ── діалоги: свої, не браузерні — щоб у стилі Хати й з клавіатурою ──
+function dlg(html, onBind) {
+  return new Promise(res => {
+    const d = $('#fxDlg'), back = document.activeElement;
+    d.innerHTML = `<div class="fx-box" role="dialog" aria-modal="true">${html}</div>`; d.hidden = false;
+    const done = v => { d.hidden = true; d.innerHTML = ''; if (back && back.focus) back.focus(); res(v); };
+    d.onclick = e => { if (e.target === d) done(null); };
+    d.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
+    onBind(done, d);
+  });
+}
+const dlgConfirm = (title, text, yes, danger) => dlg(`<h3>${esc(title)}</h3><p>${esc(text)}</p><div class="acts"><button class="btn ${danger ? 'danger' : 'primary'}" data-y>${esc(yes)}</button><button class="btn ghost" data-n>Скасувати</button></div>`,
+  (done, d) => { d.querySelector('[data-y]').onclick = () => done(true); d.querySelector('[data-n]').onclick = () => done(false); d.querySelector('[data-n]').focus(); });
+const dlgAsk = (title, label, val) => dlg(`<h3>${esc(title)}</h3><form><label class="fld"><span>${esc(label)}</span><input value="${esc(val)}" required></label><div class="acts"><button class="btn primary">OK</button><button type="button" class="btn ghost" data-n>Скасувати</button></div></form>`,
+  (done, d) => { const i = d.querySelector('input'); i.focus(); d.querySelector('form').onsubmit = e => { e.preventDefault(); done(i.value.trim() || null); }; d.querySelector('[data-n]').onclick = () => done(null); });
+const dlgChoice = (title, html, opts) => dlg(`<h3>${esc(title)}</h3><p>${html}</p><div class="fx-choices">${opts.map(([k, l, h]) => `<button class="btn" data-c="${k}"><b>${esc(l)}</b><small>${esc(h)}</small></button>`).join('')}</div><div class="acts"><button class="btn ghost" data-n>Скасувати</button></div>`,
+  (done, d) => { $$('#fxDlg [data-c]').forEach(b => b.onclick = () => done(b.dataset.c)); d.querySelector('[data-n]').onclick = () => done(null); d.querySelector('[data-c]').focus(); });
+
+// «Копіювати в… / Перемістити в…»: свій маленький провідник лише з теками
+async function pickDir(op) {
+  const paths = selPaths();
+  if (!paths.length) return;
+  let cur = FS.path;
+  const dir = await dlg(`<h3>${op === 'copy' ? 'Копіювати' : 'Перемістити'}: ${paths.length === 1 ? esc(paths[0].split('/').pop()) : paths.length + ' шт.'}</h3><div id="pkCrumb" class="fm-crumbs"></div><div id="pkList" class="fx-pk"></div>
+    <form id="pkNew" class="fx-pknew" hidden><input placeholder="Назва нової теки" aria-label="Назва нової теки" required><button class="btn">Створити</button></form>
+    <div class="acts"><button class="btn primary" id="pkHere">${op === 'copy' ? 'Копіювати сюди' : 'Перемістити сюди'}</button><button class="btn" id="pkMk">Нова тека</button><button class="btn ghost" data-n>Скасувати</button></div>`,
+    (done, d) => {
+      const go = async p => {
+        $('#pkList').innerHTML = '<span class="spin"></span>';
+        const r = await api('/api/files' + (p ? '?path=' + encodeURIComponent(p) : ''), undefined, 60000);
+        if (r.ok === false) { $('#pkList').innerHTML = `<p class="err">${esc(r.error)}</p>`; return; }
+        cur = r.path; const root = !r.up;
+        const rel = r.path.slice(r.root.length).split('/').filter(Boolean);
+        $('#pkCrumb').innerHTML = `<button class="lnk" data-pk="${esc(r.root)}">диски</button>` + rel.map((n, k) => `<span>/</span><button class="lnk" data-pk="${esc(r.root + '/' + rel.slice(0, k + 1).join('/'))}">${esc(n)}</button>`).join('');
+        const ds = (r.items || []).filter(i => i.dir);
+        $('#pkList').innerHTML = ds.map(i => `<button class="fx-pk-row" data-pk="${esc(r.path + '/' + i.name)}"${paths.includes(r.path + '/' + i.name) ? ' disabled' : ''}>▸ ${esc(i.name)}</button>`).join('') || '<p class="note" style="margin:6px 0">Тут немає підтек.</p>';
+        $$('#fxDlg [data-pk]').forEach(b => b.onclick = () => go(b.dataset.pk));
+        $('#pkHere').disabled = root; $('#pkMk').disabled = root;
+      };
+      $('#pkHere').onclick = () => done(cur);
+      $('#pkMk').onclick = () => { $('#pkNew').hidden = false; $('#pkNew input').focus(); };
+      $('#pkNew').onsubmit = async e => {
+        e.preventDefault();
+        const x = await api('/api/files', {op: 'mkdir', dir: cur, name: $('#pkNew input').value.trim()});
+        if (x.ok === false) return toast(x.error);
+        $('#pkNew').hidden = true; $('#pkNew input').value = ''; go(x.path);
+      };
+      d.querySelector('[data-n]').onclick = () => done(null);
+      go(cur);
+    });
+  if (!dir) return;
+  if (await transfer(op, paths, dir)) filesPage(FS.path);
+}
+
+// ── «вибране»: що вибрано і скільки важить ──
+let infoT;
+function drawInfo() {
+  const box = $('#fxInfo .wbody');
+  if (!box) return;
+  const its = selItems(), r = FS.data || {};
+  if (FS.view === 'trash') { box.innerHTML = '<p class="note" style="margin:0">Видалене лежить у кошику 30 днів на тому ж диску й місце займає далі. Потім кошик чиститься сам.</p>'; return; }
+  if (!its.length) {
+    const n = (r.items || []).length;
+    box.innerHTML = atRootFS() ? '<p class="note" style="margin:0">Обери диск зліва. Права кнопка чи «⋯» — меню дій; Ctrl/Shift+клік чи рамка мишею — вибрати кілька.</p>'
+      : `<dl class="kv"><dt>тека</dt><dd>${esc(FS.path.split('/').pop())}</dd><dt>усього</dt><dd>${n} ${n === 1 ? 'елемент' : n > 1 && n < 5 ? 'елементи' : 'елементів'}</dd>
+         <dt>диск</dt><dd>вільно ${size(r.free)} з ${size(r.total)}</dd></dl>${segs(r.total ? (1 - r.free / r.total) * 100 : 0, 24)}`;
+    return;
+  }
+  const one = its.length === 1 ? its[0] : null, files = its.filter(i => !i.dir), dirs = its.length - files.length;
+  const fsum = files.reduce((a, i) => a + i.size, 0);
+  box.innerHTML = (one ? `<p style="margin:0 0 8px;overflow-wrap:anywhere"><b>${esc(one.name)}</b></p><dl class="kv"><dt>тип</dt><dd>${FKIND[one.kind] || 'файл'}</dd>
+      <dt>розмір</dt><dd id="fxSz">${one.dir ? '<span class="spin"></span>' : size(one.size)}</dd><dt>змінено</dt><dd>${ftime(one.mtime)}</dd></dl>`
+    : `<p style="margin:0 0 8px"><b>Вибрано: ${its.length}</b>${dirs ? ` (тек: ${dirs})` : ''}</p><dl class="kv"><dt>разом</dt><dd id="fxSz">${dirs ? '<span class="spin"></span>' : size(fsum)}</dd></dl>`) +
+    `<div class="acts">${one && !one.dir ? '<button class="btn" data-ia="open">Завантажити</button>' : '<button class="btn" data-ia="zip">Zip-архівом</button>'}
+     <button class="btn" data-ia="copyTo">Копіювати в…</button><button class="btn" data-ia="moveTo">Перемістити в…</button>
+     ${atRootFS() ? '' : '<button class="btn danger" data-ia="trash">У кошик</button>'}</div>`;
+  $$('#fxInfo [data-ia]').forEach(b => b.onclick = () => menuAct(b.dataset.ia));
+  if (dirs) {
+    clearTimeout(infoT);
+    const key = selPaths().join('|');
+    infoT = setTimeout(async () => {
+      const x = await api('/api/files', {op: 'size', paths: selPaths()}, 120000);
+      if (selPaths().join('|') !== key || !$('#fxSz')) return;
+      $('#fxSz').textContent = x.ok === false ? '—' : `${size(x.size)} · файлів ${x.files}`;
+    }, 300);
+  }
+}
+
+// ── кошик ──
+async function trashPage() {
+  frameFiles();
+  FS.view = 'trash'; FS.sel.clear();
+  $('#fmPrompt').innerHTML = prompt('~/.hata-trash', 'ls');
+  $('#fxMain').innerHTML = '<span class="spin"></span>';
+  drawSide(); drawInfo();
+  const r = await api('/api/files/trash', undefined, 60000);
+  FS.trash = r;
+  drawTrash();
+}
+const trRel = p => { const root = (FS.data && FS.data.root) || '/srv/disks', d = p.slice(0, p.lastIndexOf('/')); return d.startsWith(root + '/') ? d.slice(root.length + 1) : d; };
+function drawTrash() {
+  const r = FS.trash || {items: []}, its = r.items || [];
+  const rows = its.map(it => `<div class="fm-row tr${FS.sel.has(it.id) ? ' on' : ''}"><input type="checkbox" data-tsel="${esc(it.id)}" ${FS.sel.has(it.id) ? 'checked' : ''} aria-label="Вибрати ${esc(it.name)}">
+      <span class="fm-ic k-${it.dir ? 'dir' : 'file'}" aria-hidden="true">${it.dir ? ICON.dir : '·'}</span>
+      <span class="fm-name" title="${esc(it.orig)}">${esc(it.name)}<small>з ${esc(trRel(it.orig))}</small></span>
+      <span class="fm-sz">${size(it.size)}</span><span class="fm-dt" title="Видалено ${ftime(it.at)}">ще ${it.left} дн.</span><span></span></div>`).join('');
+  const n = FS.sel.size;
+  $('#fxMain').innerHTML = `<div class="fx-tools"><b>Кошик</b><span class="note" style="margin:0">${its.length ? `${its.length} шт. · ${size(r.size)}` : ''}</span><span class="sp"></span>
+      ${n ? `<button class="btn primary" id="trRest">Відновити (${n})</button><button class="btn danger" id="trDel">Видалити назавжди</button>` : ''}
+      ${its.length ? '<button class="btn ghost" id="trAll">Очистити кошик</button>' : ''}</div>` +
+    (its.length ? `<div class="fx-list list">${rows}</div>` : '<div class="fm-empty">Кошик порожній. Що видаляєш у «файлах», спершу лягає сюди на 30 днів.</div>');
+  $$('[data-tsel]').forEach(c => c.onchange = () => { c.checked ? FS.sel.add(c.dataset.tsel) : FS.sel.delete(c.dataset.tsel); drawTrash(); });
+  if ($('#trRest')) $('#trRest').onclick = async () => {
+    const x = await api('/api/files', {op: 'restore', ids: [...FS.sel]}, 120000);
+    if (x.ok === false) return toast(x.error);
+    toast(`Відновлено: ${x.restored} — на старі місця`); FS.sel.clear(); sideLoad(); trashPage();
+  };
+  if ($('#trDel')) $('#trDel').onclick = async () => {
+    if (!await dlgConfirm('Видалити назавжди?', `Вибране (${FS.sel.size} шт.) зникне без вороття.`, 'Видалити назавжди', true)) return;
+    const x = await api('/api/files', {op: 'purge', ids: [...FS.sel]}, 300000);
+    if (x.ok === false) return toast(x.error);
+    FS.sel.clear(); sideLoad(); trashPage();
+  };
+  if ($('#trAll')) $('#trAll').onclick = async () => {
+    if (!await dlgConfirm('Очистити кошик?', `Усе з кошика (${its.length} шт., ${size(r.size)}) зникне без вороття й звільнить місце на дисках.`, 'Очистити', true)) return;
+    const x = await api('/api/files', {op: 'purge', all: true}, 300000);
+    if (x.ok === false) return toast(x.error);
+    toast('Кошик очищено'); FS.sel.clear(); sideLoad(); trashPage();
   };
 }
 
@@ -886,11 +1303,18 @@ function drawUploads() {
       <div class="up-p">${segs(pct, 24, u.state === 'err' ? '' : 'mono')}<span class="note" style="margin:0">${size(u.sent)} / ${size(u.file.size)}</span>
       ${u.state === 'go' || u.state === 'wait' ? `<button class="btn ghost" data-cancel="${FS.uploads.indexOf(u)}" aria-label="Скасувати">×</button>` : ''}</div></div>`;
   }).join('');
-  const jobs = FS.jobs.filter(j => j.state === 'working' || Date.now() / 1000 - (j.finished || 0) < 60).map(j =>
-    `<div class="up-row"><div class="up-n"><b>⇢ ${esc(j.name)}${j.count > 1 ? ` (+${j.count - 1})` : ''}</b><span class="st"${j.state === 'error' ? ' style="color:var(--red)"' : ''}>${j.state === 'done' ? 'перенесено' : j.state === 'error' ? esc(j.error) : 'переношу між дисками'}</span></div>
-     <div class="up-p">${segs(j.total ? j.done / j.total * 100 : 0, 24, 'mono')}<span class="note" style="margin:0">${size(j.done)} / ${size(j.total)}</span></div></div>`).join('');
+  const jobs = FS.jobs.filter(j => j.state === 'working' || (j.now || Date.now() / 1000) - (j.finished || 0) < 60).map(j => {
+    const copy = j.op === 'copy', sec = Math.max(1, (j.finished || j.now || Date.now() / 1000) - j.started), sp = j.done / sec;
+    const eta = j.state === 'working' && sp > 0 && j.total > j.done ? Math.round((j.total - j.done) / sp) : 0;
+    const st = j.state === 'done' ? (copy ? 'скопійовано' : 'перенесено') : j.state === 'error' ? esc(j.error) : j.state === 'cancelled' ? 'скасовано'
+      : `${short(sp)}/с${eta ? ' · ще ' + (eta < 60 ? eta + ' с' : eta < 3600 ? Math.round(eta / 60) + ' хв' : (eta / 3600).toFixed(1).replace('.', ',') + ' год') : ''}`;
+    return `<div class="up-row"><div class="up-n"><b>${copy ? '⧉' : '⇢'} ${esc(j.name)}${j.count > 1 ? ` (+${j.count - 1})` : ''}</b><span class="st"${j.state === 'error' ? ' style="color:var(--red)"' : j.state === 'cancelled' ? ' style="color:var(--dim)"' : ''}>${st}</span></div>
+     <div class="up-p">${segs(j.total ? j.done / j.total * 100 : 0, 24, 'mono')}<span class="note" style="margin:0">${size(j.done)} / ${size(j.total)} → ${esc((j.dst || '').split('/').pop())}</span>
+     ${j.state === 'working' ? `<button class="btn ghost" data-jcancel="${j.id}" aria-label="Скасувати">×</button>` : ''}</div></div>`;
+  }).join('');
   $('#up .wbody').innerHTML = (jobs + rows) ||
     `<p class="note" style="margin:0">Перетягни файли чи цілі теки з комп’ютера будь-куди на цю сторінку — вони завантажаться у відкриту теку. З телефона — кнопка «Завантажити файли».</p>`;
+  $$('[data-jcancel]').forEach(b => b.onclick = async () => { await api('/api/files', {op: 'cancel', job: b.dataset.jcancel}); pollJobs(); });
   $$('[data-cancel]').forEach(b => b.onclick = () => { const u = FS.uploads[+b.dataset.cancel]; if (u.xhr && u.state === 'go') u.xhr.abort(); else { u.state = 'cancel'; drawUploads(); } });
 }
 

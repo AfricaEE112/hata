@@ -272,6 +272,7 @@ DISKS_ROOT = '/srv/disks'
 if DEMO:
     BROWSE_ROOTS = (DEMO_ROOT,)
     files.ROOT = DEMO_ROOT
+    files.DEMO = True
     DISKS_ROOT = DEMO_ROOT
     backup.MOUNTED = False
 
@@ -378,6 +379,45 @@ def bk_save(d):
         CONF['backup'] = c
         save(CONF)
     return {'ok': True}
+
+
+SIDE = {'at': 0, 'sleep': {}, 'model': {}, 'purged': 0}
+
+
+def files_side():
+    """Бічна панель провідника: диски з роллю й станом сну, обране, кошик."""
+    now = time.time()
+    if now - SIDE['purged'] > 6 * 3600:            # старе з кошика (30 днів) — геть, не частіше кількох разів на добу
+        SIDE['purged'] = now
+        threading.Thread(target=files.purge_old, daemon=True).start()
+    if now - SIDE['at'] > 20:
+        r = gazda({'do': 'disk_health', 'op': 'status'}, 15)
+        if r.get('disks'):
+            SIDE['at'] = now
+            SIDE['sleep'], SIDE['model'] = {}, {}
+            for d in r['disks']:
+                for n in d.get('names') or []:
+                    st = (d.get('smart') or {}).get('state')
+                    SIDE['sleep'][n] = st == 'standby'
+                    SIDE['model'][n] = d.get('model') or ''
+    target = bk_conf()['target']
+    lib = set()
+    try:
+        with open(os.path.join(VB_DATA, 'config.json'), encoding='utf-8') as f:
+            vc = json.load(f)
+        for x in list(vc.get('folders') or []) + [vc.get('anime_folder') or '']:
+            x = str(x or '')
+            if x.startswith(DISKS_ROOT + '/'):
+                lib.add(x[len(DISKS_ROOT) + 1:].split('/')[0])
+    except (OSError, ValueError):
+        pass
+    out = []
+    for d in files.disks():
+        roles = (['бібліотека'] if d['name'] in lib else []) + (['копії'] if d['name'] == target else [])
+        out.append(dict(d, roles=roles, asleep=SIDE['sleep'].get(d['name']), model=SIDE['model'].get(d['name'], '')))
+    fav = [x for x in CONF.get('fav') or [] if os.path.isdir(x)]
+    tr = files.trash_list()
+    return {'disks': out, 'fav': fav, 'trash': {'n': len(tr['items']), 'size': tr['size']}}
 
 
 def vidbox_rescan():
@@ -745,6 +785,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.files_call(files.listing, qs.get('path', [''])[0])
         if p == '/api/files/jobs':
             return self.json({'jobs': files.jobs()})
+        if p == '/api/files/side':
+            return self.files_call(files_side)
+        if p == '/api/files/trash':
+            return self.files_call(files.trash_list)
+        if p == '/api/files/zip':
+            return self.zip_download(qs.get('path', []))
         if p == '/api/files/dl':
             return self.download(qs.get('path', [''])[0])
         if p == '/api/share':
@@ -795,6 +841,49 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json({'ok': False, 'error': str(e)})
         except OSError as e:
             return self.json({'ok': False, 'error': 'Помилка диска: %s' % (e.strerror or e)})
+
+    def zip_download(self, paths):
+        """Кілька файлів чи теки одним zip — потоком, без стискання (відео й так стиснуте), без тимчасових файлів."""
+        import zipfile
+        try:
+            srcs = [files.inside(p) for p in paths if p]
+        except files.Error as e:
+            return self.json({'ok': False, 'error': str(e)}, 404)
+        if not srcs:
+            return self.json({'ok': False, 'error': 'Нічого не вибрано'}, 400)
+        name = (os.path.basename(srcs[0]) if len(srcs) == 1 else os.path.basename(os.path.dirname(srcs[0])) or 'files') + '.zip'
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/zip')
+        self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + urllib.parse.quote(name))
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        self.close_connection = True
+
+        class Out:
+            def __init__(s, w):
+                s.w = w
+
+            def write(s, b):
+                s.w.write(b)
+                return len(b)
+
+            def flush(s):
+                s.w.flush()
+        try:
+            with zipfile.ZipFile(Out(self.wfile), 'w', zipfile.ZIP_STORED, allowZip64=True) as z:
+                for src in srcs:
+                    base = os.path.dirname(src)
+                    if os.path.isdir(src):
+                        for dp, dns, fs in os.walk(src):
+                            dns[:] = [d for d in dns if not d.startswith('.')]
+                            for f in fs:
+                                if not f.startswith('.'):
+                                    full = os.path.join(dp, f)
+                                    z.write(full, os.path.relpath(full, base))
+                    else:
+                        z.write(src, os.path.basename(src))
+        except (BrokenPipeError, ConnectionResetError):
+            return
 
     def download(self, path):
         try:
@@ -921,12 +1010,46 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.files_call(files.mkdir, d.get('dir'), d.get('name'))
             if op == 'rename':
                 return self.files_call(files.rename, d.get('path'), d.get('name'))
-            if op == 'delete':
-                r = self.files_call(files.delete, [str(x) for x in d.get('paths') or []])
+            paths = [str(x) for x in d.get('paths') or []]
+            if op == 'delete':                 # типово — у кошик; forever — назавжди
+                if d.get('forever'):
+                    r = self.files_call(files.delete, paths)
+                else:
+                    try:
+                        r = self.json(dict(ok=True, **files.to_trash(paths)))
+                    except files.Error as e:
+                        if str(e) != 'NOTRASH':
+                            return self.json({'ok': False, 'error': str(e)})
+                        return self.json({'ok': False, 'noTrash': True,
+                                          'error': 'На цьому диску не вийшло зробити кошик (диск лише для читання чи без права писати в корінь).'})
                 vidbox_rescan()
                 return r
-            if op == 'move':
-                return self.files_call(files.move, [str(x) for x in d.get('paths') or []], d.get('dir'))
+            if op in ('move', 'copy'):
+                return self.files_call(files.transfer, paths, d.get('dir'), op, d.get('conflict') or 'ask')
+            if op == 'restore':
+                r = self.files_call(files.restore, [str(x) for x in d.get('ids') or []])
+                vidbox_rescan()
+                return r
+            if op == 'purge':
+                return self.files_call(files.purge, None if d.get('all') else [str(x) for x in d.get('ids') or []])
+            if op == 'size':
+                return self.files_call(files.size_of, paths)
+            if op == 'cancel':
+                return self.files_call(files.cancel, str(d.get('job') or ''))
+            if op == 'fav':
+                if d.get('on'):
+                    try:
+                        if not os.path.isdir(files.inside(d.get('path'))):
+                            return self.json({'ok': False, 'error': 'В обране — лише теки'})
+                    except files.Error as e:
+                        return self.json({'ok': False, 'error': str(e)})
+                with LOCK:
+                    fav = [x for x in CONF.get('fav') or [] if x != d.get('path')]
+                    if d.get('on'):
+                        fav.append(str(d['path']))
+                    CONF['fav'] = fav[-20:]
+                    save(CONF)
+                return self.json({'ok': True, 'fav': CONF['fav']})
             if op == 'rescan':
                 vidbox_rescan()
                 return self.json({'ok': True})

@@ -81,10 +81,50 @@ with sync_playwright() as p:
     assert up.get('ok'), up
     lst = pg.evaluate("async () => (await fetch('/api/files?path=/srv/disks/media')).json()")
     assert any(i['name'] == 'ci-upload.txt' for i in lst['items']), lst
-    pg.keyboard.press('3'); pg.wait_for_selector('#fm .fm-row'); shot('files')
-    rm = pg.evaluate("""async () => (await fetch('/api/files', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                       body: JSON.stringify({op: 'delete', paths: ['/srv/disks/media/ci-upload.txt']})})).json()""")
-    assert rm.get('ok'), rm
+    pg.keyboard.press('3'); pg.wait_for_selector('#fxSide .fx-d'); pg.wait_for_timeout(800); shot('files')
+    fapi = lambda body: pg.evaluate("""async b => (await fetch('/api/files', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                       body: JSON.stringify(b)})).json()""", body)
+    # провідник: копія поруч → «(2)»; повторне копіювання в ту саму теку питає про конфлікт; розмір; zip
+    sh('sudo -u hata mkdir -p "/srv/disks/media/ci-dir"')
+    c1 = fapi({'op': 'copy', 'paths': ['/srv/disks/media/ci-upload.txt'], 'dir': '/srv/disks/media/ci-dir'})
+    assert c1.get('ok') and 'job' in c1, c1
+    pg.wait_for_timeout(1500)
+    c2 = fapi({'op': 'copy', 'paths': ['/srv/disks/media/ci-upload.txt'], 'dir': '/srv/disks/media/ci-dir'})
+    assert c2.get('conflicts') == ['ci-upload.txt'], c2
+    c3 = fapi({'op': 'copy', 'paths': ['/srv/disks/media/ci-upload.txt'], 'dir': '/srv/disks/media/ci-dir', 'conflict': 'keep'})
+    assert c3.get('ok'), c3
+    pg.wait_for_timeout(1500)
+    lst = pg.evaluate("async () => (await fetch('/api/files?path=/srv/disks/media/ci-dir')).json()")
+    assert sorted(i['name'] for i in lst['items']) == ['ci-upload (2).txt', 'ci-upload.txt'], lst
+    sz = fapi({'op': 'size', 'paths': ['/srv/disks/media/ci-dir']})
+    assert sz.get('files') == 2 and sz.get('size') == 2 * len('hello from CI'), sz
+    zn = pg.evaluate("async () => (await (await fetch('/api/files/zip?path=/srv/disks/media/ci-dir')).arrayBuffer()).byteLength")
+    assert zn > 2 * len('hello from CI'), zn
+    # у кошик → видно в кошику → відновити → назавжди
+    rm = fapi({'op': 'delete', 'paths': ['/srv/disks/media/ci-upload.txt']})
+    assert rm.get('ok') and rm.get('trashed') == 1, rm
+    tr = pg.evaluate("async () => (await fetch('/api/files/trash')).json()")
+    ids = [i['id'] for i in tr['items'] if i['name'] == 'ci-upload.txt']
+    assert ids, tr
+    rs = fapi({'op': 'restore', 'ids': ids})
+    assert rs.get('restored') == 1, rs
+    side = pg.evaluate("async () => (await fetch('/api/files/side')).json()")
+    assert any(d['name'] == 'media' for d in side['disks']), side
+    # інтерфейс: бічна панель, вибір усього, меню правою кнопкою, діалог «копіювати в…»
+    pg.keyboard.press('3'); pg.wait_for_selector('#fxSide .fx-d[data-go$="/media"]')
+    pg.click('#fxSide .fx-d[data-go$="/media"]'); pg.wait_for_selector('#fxList .fm-row')
+    pg.locator('#fxList .fm-row', has_text='ci-upload.txt').first.click()
+    pg.keyboard.press('Control+a'); pg.wait_for_timeout(300)
+    assert pg.locator('#fxList .fm-row.on').count() == pg.locator('#fxList .fm-row').count()
+    pg.locator('#fxList .fm-row', has_text='ci-upload.txt').first.click()
+    pg.locator('#fxList .fm-row', has_text='ci-upload.txt').first.click(button='right')
+    pg.wait_for_selector('#fxMenu:not([hidden]) [data-act=copyTo]'); shot('files-menu')
+    pg.click('#fxMenu [data-act=copyTo]'); pg.wait_for_selector('#pkList [data-pk]'); shot('files-copyto')
+    pg.keyboard.press('Escape')
+    fapi({'op': 'delete', 'paths': ['/srv/disks/media/ci-upload.txt', '/srv/disks/media/ci-dir'], 'forever': True})
+    tr = pg.evaluate("async () => (await fetch('/api/files/trash')).json()")
+    if tr['items']:
+        fapi({'op': 'purge', 'all': True})
     # Будинок: плата надсилає заміри з ключем (без пароля панелі), повтор пакета не дублюється
     hk = pg.evaluate("async () => (await fetch('/api/house/key')).json()")['key']
     pkt = json.dumps({'device': 'room', 'fw': 'ci', 'uptime_s': 100, 'temp_src': 'ntc',
