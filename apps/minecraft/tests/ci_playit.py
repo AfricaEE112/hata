@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import mc  # noqa: E402
 
 code = secrets.token_hex(5)
-st, data = mc.playit_call('/claim/setup', {'code': code, 'agent_type': 'self-managed', 'version': 'hata-ci'})
+st, data = mc.playit_call('/claim/setup', {'code': code, 'agent_type': 'assignable', 'version': 'hata-ci'})
 print('claim/setup →', st, data)
 assert st == 'success' and data in ('WaitingForUserVisit', 'WaitingForUser'), (st, data)
 st, data = mc.playit_call('/claim/exchange', {'code': code})

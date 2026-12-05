@@ -286,12 +286,15 @@ function mcTun() {
       <p class="note">Постійна — можна один раз дати друзям. Безкоштовний тунель playit іде через їхні сервери: пінг трохи вищий, але грати нормально.</p>
       <div class="acts"><button class="btn ghost" id="mcTunOff">Від’єднати playit.gg</button></div>`;
     if ($('#mcPub')) $('#mcPub').innerHTML = `<span class="mc-addr">${esc(tun.address)}</span>`;
+  } else if (t.claimed && t.selfManaged) {
+    h = `<p style="margin:0"><span class="okdot off"></span>Хату прив’язано до playit.gg старим способом — там тунель не додати.</p>
+      <p class="note">Натисни «Від’єднати», потім «Підключити тунель» ще раз. Старого агента (from-key-…) на playit.gg можна видалити.</p>
+      <div class="acts"><button class="btn primary" id="mcTunOff">Від’єднати</button></div>`;
   } else if (t.claimed) {
-    h = `<p style="margin:0"><span class="okdot ${t.active ? '' : 'off'}"></span>playit.gg підключено, але тунелю ще немає${(t.pending || []).length ? ` (${esc(t.pending.join(', '))})` : ''}.</p>
-      <p class="note">Спробую створити сам. Якщо не вийде — на <a href="https://playit.gg/account/tunnels" target="_blank" rel="noopener">playit.gg → Tunnels</a>
-        → «Add Tunnel» → тип <b>Minecraft Java</b>, агент <b>hata</b>, локальна адреса <b>127.0.0.1</b>, порт <b>${MC.st.port}</b>.</p>
-      ${j.create && j.create !== 'ok' ? `<p class="note">playit відповів: ${esc(j.create)}</p>` : ''}
-      <div class="acts"><button class="btn" id="mcTunMk">Створити тунель</button><button class="btn ghost" id="mcTunOff">Від’єднати</button></div>`;
+    h = `<p style="margin:0"><span class="okdot ${t.active ? '' : 'off'}"></span>playit.gg підключено — лишилось додати тунель${(t.pending || []).length ? ` (${esc(t.pending.join(', '))})` : ''}.</p>
+      <p class="note">На сайті playit.gg: <a href="https://playit.gg/account/agents" target="_blank" rel="noopener">Agents</a> → агент Хати → «Add Tunnel» →
+        тип <b>Minecraft Java</b>, Local Address <b>127.0.0.1</b>, Local Port <b>${t.port || 25565}</b> → «Add Tunnel». Адреса з’явиться тут за хвилину.</p>
+      <div class="acts"><button class="btn ghost" id="mcTunOff">Від’єднати</button></div>`;
   } else {
     h = `<p style="margin:0"><b>Друзям ззовні — через тунель playit.gg</b></p>
       <p class="note">Біла IP не потрібна: сервер сам тримає з'єднання з playit.gg, а друзі отримують адресу на кшталт <i>щось.joinmc.link</i>. Безкоштовно.</p>
@@ -305,6 +308,5 @@ function mcTun() {
     if (r && r.ok !== false) { MC.tun = r; mcTun(); }
   };
   if ($('#mcTunGo')) $('#mcTunGo').onclick = e => go('connect', e.target);
-  if ($('#mcTunMk')) $('#mcTunMk').onclick = e => go('create', e.target);
-  if ($('#mcTunOff')) $('#mcTunOff').onclick = e => { if (confirm('Від’єднати тунель? Друзі не зможуть зайти, поки не підключиш знову (адреса може змінитись).')) go('disconnect', e.target); };
+  if ($('#mcTunOff')) $('#mcTunOff').onclick = e => { if (!t.tunnels || !t.tunnels.length ? true : confirm('Від’єднати тунель? Друзі не зможуть зайти, поки не підключиш знову (адреса може змінитись).')) go('disconnect', e.target); };
 }

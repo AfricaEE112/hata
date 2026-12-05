@@ -599,7 +599,8 @@ def check_outside():
 # ───────────────────────── тунель playit.gg (друзям без білої IP) ─────────────────────────
 # Провайдер дає сіру адресу (CGNAT) — порт у роутері не допоможе. playit.gg тримає вихідне з'єднання з сервера і дає
 # друзям адресу на кшталт щось.joinmc.link. Агент — офіційний пакет playit (служба playit, свій користувач).
-# Прив'язка до акаунта — як у `playit claim`: код → посилання для користувача → секрет у /etc/playit/playit.toml.
+# Прив'язка до акаунта — як у `playit setup`: код → посилання для користувача → секрет у /etc/playit/playit.toml;
+# тунель «Minecraft Java» → 127.0.0.1:25565 користувач додає на сайті, Хата показує його адресу.
 PLAYIT_API = 'https://api.playit.gg'
 PLAYIT_KEY = 'https://packages.playit.gg/keys/playit.gpg'
 PLAYIT_LIST = 'deb [signed-by=/usr/share/keyrings/playit.gpg] https://packages.playit.gg/data/debian ./\n'
@@ -660,7 +661,8 @@ def tunnel_job():
         TUN['step'] = 'Чекаю підтвердження на playit.gg…'
         deadline = time.time() + 1800
         while True:
-            st, data = playit_call('/claim/setup', {'code': code, 'agent_type': 'self-managed', 'version': 'hata 1.0'})
+            # «assignable», як у `playit setup`: тунелі створюються на сайті playit.gg («self-managed» мусить робити їх сам)
+            st, data = playit_call('/claim/setup', {'code': code, 'agent_type': 'assignable', 'version': 'hata 1.0'})
             if st != 'success':
                 _fail('playit.gg: %s' % data)
             if data in ('WaitingForUserVisit', 'WaitingForUser'):
@@ -687,10 +689,10 @@ def tunnel_job():
         run(['chown', 'playit:playit', PLAYIT_TOML + '.tmp'], 10)
         os.chmod(PLAYIT_TOML + '.tmp', 0o640)
         os.replace(PLAYIT_TOML + '.tmp', PLAYIT_TOML)
-        TUN['step'] = 'Запускаю агент і створюю тунель…'
+        TUN['step'] = 'Запускаю агент…'
         run(['systemctl', 'enable', 'playit'], 30)
         run(['systemctl', 'restart', 'playit'], 60)
-        tunnel_create(secret)
+        TUN_CACHE.update(at=0, data=None)
         TUN.update(state='done', step='')
     except Exception as e:
         TUN.update(state='error', error=str(e)[:400], url='')
@@ -707,26 +709,11 @@ def rundata(secret, fresh=False):
     return data
 
 
-def tunnel_create(secret):
-    """Тунель «Minecraft Java» → 127.0.0.1:25565. Якщо playit не дозволить створити з агента — підкажемо зробити на сайті."""
-    rd = rundata(secret, True)
-    if not rd:
-        return False
-    if any((t.get('tunnel_type') or '') == 'minecraft-java' for t in rd.get('tunnels', []) + rd.get('pending', [])):
-        return True
-    st, data = playit_call('/v1/tunnels/create', {
-        'ports': {'type': 'tunnel-type', 'details': 'minecraft-java'},
-        'origin': {'type': 'agent', 'data': {'agent_id': rd.get('agent_id'), 'config': {'fields': [
-            {'name': 'local_ip', 'value': '127.0.0.1'}, {'name': 'local_port', 'value': str(PORT)}]}}},
-        'enabled': True, 'alloc': None, 'name': 'hata-minecraft', 'firewall_id': None}, secret)
-    TUN['create'] = 'ok' if st == 'success' else str(data)[:120]
-    rundata(secret, True)
-    return st == 'success'
 
 
 def tunnel_status():
     secret = playit_secret()
-    out = {'installed': bool(shutil.which('playit')), 'claimed': bool(secret), 'job': dict(TUN)}
+    out = {'installed': bool(shutil.which('playit')), 'claimed': bool(secret), 'job': dict(TUN), 'port': PORT}
     if secret:
         out['active'] = run(['systemctl', 'is-active', 'playit'], 10).stdout.strip() == 'active'
         rd = rundata(secret)
@@ -737,6 +724,7 @@ def tunnel_status():
                                'disabled': t.get('disabled_reason')} for t in rd.get('tunnels', [])]
             out['pending'] = [p.get('status_msg') for p in rd.get('pending', [])]
             out['notices'] = [n.get('message') for n in rd.get('notices', [])][:3]
+            out['selfManaged'] = bool((rd.get('permissions') or {}).get('is_self_managed'))
     return out
 
 
@@ -748,12 +736,6 @@ def tunnel(a):
         TUN.update(state='working', url='', error='', step='Готую…')
         threading.Thread(target=tunnel_job, daemon=True).start()
         time.sleep(3)
-        return tunnel_status()
-    if op == 'create':
-        secret = playit_secret()
-        if not secret:
-            _fail('Спершу підключи playit.gg')
-        tunnel_create(secret)
         return tunnel_status()
     if op == 'disconnect':
         run(['systemctl', 'disable', '--now', 'playit'], 60)
