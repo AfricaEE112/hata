@@ -214,6 +214,60 @@ def install_ny(fmt):
         f.write(mcmeta('Хата: Новий рік — ялинка, Миколай, подарунки, феєрверк', fmt))
 
 
+def ny_hash():
+    h = hashlib.sha1()
+    src = os.path.join(APP, 'datapack', 'hata_ny')
+    for root, _, files in sorted(os.walk(src)):
+        for fn in sorted(files):
+            p = os.path.join(root, fn)
+            h.update(os.path.relpath(p, src).encode())
+            h.update(open(p, 'rb').read())
+    return h.hexdigest()[:12]
+
+
+def refresh_ny():
+    """Після оновлення Хати новорічний набір даних у світі мав би лишитись старим (копіюється лише при встановленні) —
+    тоді кнопки «Грінч» чи «Подарунок з неба» кликали б функції, яких у світі ще немає. Тож оновлюємо його самі."""
+    st = state()
+    if not st.get('version') or not os.path.isdir(WORLD):
+        return False
+    hv = ny_hash()
+    if st.get('ny_hash') == hv:
+        return False
+    fmt = tuple(st['fmt']) if st.get('fmt') else pack_formats(os.path.join(SRV, 'server.jar'))
+    install_ny(fmt)
+    chown()
+    st = state()
+    st.update(ny_hash=hv, fmt=list(fmt))
+    save(st)
+    if active():
+        try:
+            rcon('reload', timeout=60)
+        except Exception:
+            pass
+    print('mc: новорічний набір даних оновлено', flush=True)
+    return True
+
+
+BAD = re.compile(r'Unknown (function|or incomplete command)|Incorrect argument|No (player|entity) was found|Unknown function|'
+                 r'Couldn\'t find|Expected|Invalid', re.I)
+
+
+def run_checked(cmd, what):
+    """Команда через RCON, але з помилкою для панелі, якщо сервер її не виконав (раніше панель казала «готово» навмання)."""
+    r = rcon(cmd)[0]
+    if re.search(r'No (player|entity) was found', r):
+        _fail('На сервері зараз нікого немає — %s нікуди поставити' % what)
+    if re.search(r'Unknown function|Unknown or incomplete', r):
+        if refresh_ny():
+            r = rcon(cmd)[0]
+        if re.search(r'Unknown function|Unknown or incomplete', r):
+            _fail('Сервер не знає цієї функції — натисни «Оновити моди сервера» (%s)' % r[:120])
+    if BAD.search(r):
+        _fail('Сервер відповів: %s' % r[:200])
+    return r
+
+
 def build_winter(java, jar, fmt):
     """«Зимовий світ»: беремо справжні описи біомів цієї версії (генератор даних з server.jar) і робимо суходіл холодним —
     сніг замість дощу, сніговий покрив і лід на озерах і річках у нових чанках. Океани не чіпаємо."""
@@ -553,6 +607,7 @@ def prepare(version=None, winter=True, xmx=None):
 
     step('Новорічний набір даних…')
     install_ny(fmt)
+    st['fmt'], st['ny_hash'] = list(fmt), ny_hash()
     if winter:
         st['winter_biomes'] = build_winter(java, jar, fmt)
     elif os.path.isdir(os.path.join(PACKS, 'hata_winter')):
@@ -1000,8 +1055,24 @@ NEXT_EVENT = {'at': 0}
 
 def fire_event(what):
     if what == 'sky_gift':
-        return rcon('execute as @r at @s run function hata:sky_gift')[0]
-    return rcon('execute as @r at @s run function hata:grinch')[0]
+        return run_checked('execute as @r at @s run function hata:sky_gift', 'подарунок')
+    return run_checked('execute as @r at @s run function hata:grinch', 'Грінча')
+
+
+def enabled_packs():
+    try:
+        r = rcon('datapack list enabled')[0]
+    except Exception:
+        return None
+    return re.findall(r'\[([^\]]+)\]', r)
+
+
+def winter_on():
+    """Чи справді діє зимовий світ: тека є і сервер його ввімкнув (біоми читаються лише при старті)."""
+    if not os.path.isdir(os.path.join(PACKS, 'hata_winter')):
+        return False
+    en = enabled_packs() if active() else None
+    return en is None or any('hata_winter' in x for x in en)
 
 
 def maybe_event(t, st):
@@ -1070,6 +1141,10 @@ def loop():
 def start(gazda):
     global G
     G = gazda
+    try:
+        refresh_ny()
+    except Exception as e:
+        print('mc: набір даних:', repr(e), flush=True)
     threading.Thread(target=loop, daemon=True).start()
 
 
@@ -1100,6 +1175,7 @@ def status(full=True):
                 'whitelistOn': p.get('white-list', 'true') == 'true', 'offline': p.get('online-mode') == 'false',
                 'auth': bool(st.get('auth_mods')), 'fabricOn': os.path.basename(st.get('jar') or '') == 'fabric-server-launch.jar'})
     if full:
+        out['packs'] = enabled_packs() if on else None
         out['players'] = players() if on else None
         out['backups'] = backups()
         out['log'] = tail()
@@ -1166,20 +1242,20 @@ def handle(a):
         return {'ok': True, 'msg': fire_event(what)}
     if op == 'tree':
         n = nick(a)
-        r = rcon('execute at %s positioned ^ ^ ^4 align xyz run function hata:tree' % n)[0]
-        return {'ok': True, 'msg': r}
+        return {'ok': True, 'msg': run_checked('execute at %s positioned ^ ^ ^4 align xyz run function hata:tree' % n, 'ялинку')}
     if op == 'santa':
         n = nick(a)
-        r = rcon('execute at %s positioned ^ ^ ^3 run function hata:santa' % n)[0]
-        return {'ok': True, 'msg': r}
+        return {'ok': True, 'msg': run_checked('execute at %s positioned ^ ^ ^3 run function hata:santa' % n, 'Миколая')}
     if op == 'gift':
         n = nick(a)
-        r = rcon('execute as %s at @s run function hata:gift' % n)[0]
-        return {'ok': True, 'msg': r}
+        return {'ok': True, 'msg': run_checked('execute as %s at @s run function hata:gift' % n, 'подарунок')}
     if op == 'snow':
-        return {'ok': True, 'msg': rcon('weather rain 12000')[0]}
+        r = rcon('weather rain 12000')[0]
+        if not winter_on():
+            return {'ok': True, 'msg': r, 'warn': 'Зимовий світ на сервері не діє — тому падає дощ. Увімкни «Зимовий світ» (сервер перезапуститься).'}
+        return {'ok': True, 'msg': r}
     if op == 'fireworks':
-        return {'ok': True, 'msg': rcon('execute at @a run function hata:fireworks')[0]}
+        return {'ok': True, 'msg': run_checked('execute at @a run function hata:fireworks', 'феєрверк')}
     if op == 'say':
         text = str(a.get('text') or '').strip()[:200]
         if not text:

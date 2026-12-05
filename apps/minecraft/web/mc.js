@@ -138,7 +138,8 @@ function mcDraw() {
       <label class="mc-chk" style="margin-top:0"><input type="checkbox" id="mcNy" ${s.ny ? 'checked' : ''}><span>Новорічне
         <small>Щоденний подарунок (/trigger podarunok, оновлюється опівночі), відлік 10…1 і феєрверк о 00:00 1 січня. Ялинку й Миколая ставиш кнопками біля гравця вгорі.</small></span></label>
       ${s.winterBuilt ? `<label class="mc-chk"><input type="checkbox" id="mcWin" ${s.winter ? 'checked' : ''}><span>Зимовий світ
-        <small>Сніг і лід у нових ділянках. Перемикання перезапускає сервер (~30 с).</small></span></label>` : ''}
+        <small>Сніг замість дощу всюди на суходолі, сніговий покрив і лід — у нових ділянках. Перемикання перезапускає сервер (~30 с).</small>
+        <small id="mcWinNote" style="color:var(--yel)"></small></span></label>` : ''}
       <label class="mc-chk"><input type="checkbox" id="mcEv" ${s.events !== false ? 'checked' : ''}><span>Випадкові події
         <small>Поки хтось грає, раз на 35–70 хв: Святий Миколай губить подарунок біля випадкового гравця, а зрідка (10:00–23:00) приходить Грінч — переможіть, і він віддасть украдене.</small></span></label>
       <div class="acts" style="margin-top:12px"><button class="btn" data-mcdo="snow">Сніг зараз</button><button class="btn" data-mcdo="fireworks">Феєрверк для всіх</button>
@@ -224,10 +225,11 @@ async function mcAct(body, okMsg, btn) {
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
   const r = await api('/api/mc', body, 900000);
   MC.busy = false;
+  if (r && r.warn) toast(r.warn);
   if (btn && document.body.contains(btn)) { btn.disabled = false; btn.innerHTML = old; }
   if (r.ok === false) { toast(r.error); return r; }
   if (r.installed !== undefined) { MC.st = Object.assign(MC.st, r); mcLive(); }
-  if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg);
+  if (okMsg && !r.warn) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg);
   clearTimeout(MC.timer); MC.timer = setTimeout(() => mcLoad(true), 1500);
   return r;
 }
@@ -252,6 +254,9 @@ function mcBindLive() {
       : 'Вимкнути список? Зайде будь-хто, хто знає адресу сервера.')) { wlOn.checked = true; return; }
     mcAct({op: 'wlmode', on: wlOn.checked}, wlOn.checked ? 'Пускаю лише гравців зі списку' : 'Список вимкнено — заходять усі');
   };
+  const wn = $('#mcWinNote');
+  if (wn) wn.textContent = s.winter && s.packs && !s.packs.some(x => x.includes('hata_winter'))
+    ? 'Зимовий світ ще не діє на сервері — перезапусти сервер, тоді замість дощу піде сніг.' : '';
   const off = $('#mcOff');
   if (off) off.onchange = async () => {
     if (!confirm(off.checked ? 'Сервер перезапуститься (~30 с) і пускатиме гравців без ліцензії. Хата поставить захист паролем (якщо є під цю версію) і перенесе речі вже знайомих гравців на нові ID. Продовжити?'

@@ -66,6 +66,25 @@ check('Tree Harvester на сервері', any('Tree Harvester' in m for m in s
 check('Skin Restorer на сервері', any('Skin Restorer' in m for m in st['mods']), ', '.join(st['mods']))
 print('файли модів:', sorted(os.listdir(os.path.join(mc.SRV, 'mods'))))
 
+# зимовий світ справді діє: випадкові точки суходолу далеко від спавну мають бути під снігом чи льодом
+snowy, water, tot = 0, 0, 0
+for i, (x, z) in enumerate([(1500, 1500), (-1800, 900), (2600, -2200), (-3000, -2500), (4100, 300), (300, 4200),
+                            (-4400, 3100), (5200, -4800), (-900, -5600), (6300, 2100), (2100, 6600), (-6800, -700)]):
+    r('summon minecraft:armor_stand %d 200 %d {Tags:["probe%d"],Invisible:1b}' % (x, z, i))
+    out = r('spreadplayers %d %d 0 1 false @e[tag=probe%d]' % (x, z, i))
+    if 'Spread' not in out:
+        continue
+    tot += 1
+    at = '@e[tag=probe%d,limit=1]' % i
+    if 'passed' in r('execute at %s if block ~ ~-1 ~ minecraft:water' % at).lower():
+        water += 1
+    elif any('passed' in r('execute at %s if block ~ %s ~ %s' % (at, dy, b)).lower()
+             for dy in ('~', '~-1') for b in ('#minecraft:snow', 'minecraft:ice', 'minecraft:packed_ice', 'minecraft:snow_block')):
+        snowy += 1
+    r('kill %s' % at)
+print('зимовий світ: точок %d, вода %d, під снігом/льодом %d' % (tot, water, snowy))
+check('зимовий світ: суходіл під снігом', tot - water > 0 and snowy >= 0.7 * (tot - water), '%d з %d' % (snowy, tot - water))
+
 r('forceload add -16 -16 16 16')
 r('fill -6 99 -6 6 99 6 minecraft:stone')
 r('fill -6 100 -6 6 115 6 minecraft:air')
