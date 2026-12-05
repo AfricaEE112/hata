@@ -83,7 +83,15 @@ for i, (x, z) in enumerate([(1500, 1500), (-1800, 900), (2600, -2200), (-3000, -
     elif any('passed' in r('%s if block ~ ~-1 ~ %s' % (pos, b)).lower() for b in ('#minecraft:snow', 'minecraft:snow_block')):
         snowy += 1
     else:
-        print('   без снігу:', x, z, r('%s run data get block ~ ~-1 ~' % pos)[:80])
+        what = [b for b in ('#minecraft:leaves', '#minecraft:sand', 'minecraft:grass_block', 'minecraft:stone', '#minecraft:logs',
+                            'minecraft:mud', 'minecraft:mycelium', '#minecraft:terracotta', 'minecraft:dirt', 'minecraft:podzol',
+                            'minecraft:short_grass', 'minecraft:tall_grass', 'minecraft:snow')
+                if 'passed' in r('%s if block ~ ~-1 ~ %s' % (pos, b)).lower()]
+        biome = [b for b in ('#minecraft:is_ocean', '#minecraft:is_beach', '#minecraft:is_river', '#minecraft:is_forest',
+                             '#minecraft:is_jungle', '#minecraft:is_savanna', '#minecraft:is_badlands', '#minecraft:is_mountain',
+                             '#minecraft:is_taiga', 'minecraft:plains', 'minecraft:desert', 'minecraft:swamp', 'minecraft:mushroom_fields')
+                 if 'passed' in r('%s if biome ~ ~ ~ %s' % (pos, b)).lower()]
+        print('   без снігу:', x, z, 'блок', what, 'біом', biome)
     r('forceload remove %d %d' % (x, z))
 print('зимовий світ: точок %d, вода %d, під снігом/льодом %d' % (tot, water, snowy))
 check('зимовий світ: суходіл під снігом', tot - water > 0 and snowy >= 0.7 * (tot - water), '%d з %d' % (snowy, tot - water))
