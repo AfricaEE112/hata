@@ -199,7 +199,8 @@ async function stepDisks() {
   const body = list.length ? list.map(d => {
     const name = d.name || (d.system ? '' : suggest(d));
     const meta = [size(d.size), d.fs, d.model, d.usb ? 'USB' : ''].filter(Boolean).join(' · ');
-    return `<div class="row"><div class="l"><b>${esc(d.label || d.dev)}</b><small>${esc(meta)}</small></div><div class="r">` +
+    const ghost = d.ghost && d.ghost.length ? `<small style="color:var(--dim)">лишились старі мітки: ${esc(d.ghost.join(', '))} — Хата їх не чіпає й підключає як ${esc(d.fs)}</small>` : '';
+    return `<div class="row"><div class="l"><b>${esc(d.label || d.dev)}</b><small>${esc(meta)}</small>${ghost}</div><div class="r">` +
       (d.system ? '<span class="tag">системний</span>' :
        d.name ? `<span class="tag ok">/srv/disks/${esc(d.name)}</span><button class="btn ghost" data-unmount="${esc(d.name)}" aria-label="Відключити ${esc(d.name)}">Відключити</button>` :
        `<input type="text" value="${esc(name)}" aria-label="Назва диска" data-name="${esc(d.uuid)}"><button class="btn" data-mount="${esc(d.uuid)}">Підключити</button>`) +

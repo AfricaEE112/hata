@@ -148,8 +148,46 @@ def do_timezone(a):
 # ───────────────────────── диски ─────────────────────────
 
 def lsblk():
-    r = run(['lsblk', '-J', '-b', '-o', 'NAME,PATH,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINT,TYPE,TRAN,MODEL,RM'], 20, check=True)
+    r = run(['lsblk', '-J', '-b', '-o', 'NAME,PATH,SIZE,FSTYPE,LABEL,UUID,PARTUUID,MOUNTPOINT,TYPE,TRAN,MODEL,RM'], 20, check=True)
     return json.loads(r.stdout).get('blockdevices', [])
+
+
+def full_model(kname, model):
+    """Деякі USB-мости ріжуть модель на «виробника» й решту: ST33000650NS → vendor «ST330006» + model «50NS».
+    Склеюємо назад, щоб у Хаті було видно справжню модель."""
+    vendor = read('/sys/block/%s/device/vendor' % kname, '').strip()
+    model = (model or '').strip()
+    if re.match(r'^ST\d', vendor) and not model.startswith(vendor):
+        return vendor + model
+    return model
+
+
+REAL_FS = ('ntfs', 'exfat', 'vfat', 'ext4', 'ext3', 'ext2', 'xfs', 'btrfs')
+
+
+def ghost_fs(path):
+    """Розділ, де blkid бачить кілька підписів і тому не каже нічого: справжня файлова система (зазвичай NTFS від
+    Windows) плюс старі мітки ZFS/RAID від попереднього сервера. Диск не чіпаємо — повертаємо справжню ФС і що лишилось."""
+    r = run(['wipefs', '-n', '-J', path], 20)
+    try:
+        sigs = json.loads(r.stdout or '{}').get('signatures', [])
+    except ValueError:
+        return None
+    real = sorted((x for x in sigs if x.get('type') in REAL_FS), key=lambda x: int(str(x.get('offset') or '0'), 0))
+    if not real or len({x['type'] for x in real}) > 1:
+        return None
+    left = ['%s%s' % (x.get('type'), ' «%s»' % x['label'] if x.get('label') else '') for x in sigs if x.get('type') not in REAL_FS]
+    return {'fs': real[0]['type'], 'uuid': real[0].get('uuid') or '', 'label': real[0].get('label') or '', 'left': left}
+
+
+def fstab_src(line):
+    """(ключ, шлях пристрою) з рядка fstab Хати: UUID=… або PARTUUID=… (розділи зі старими мітками ZFS)."""
+    src = line.split()[0]
+    if src.startswith('UUID='):
+        return src[5:], '/dev/disk/by-uuid/' + src[5:]
+    if src.startswith('PARTUUID='):
+        return src[9:], '/dev/disk/by-partuuid/' + src[9:]
+    return None, None
 
 
 def do_disks(_):
@@ -159,19 +197,25 @@ def do_disks(_):
     for line in read(FSTAB).splitlines():
         if line.endswith(FSTAB_MARK):
             parts = line.split()
-            ours[parts[0].replace('UUID=', '')] = os.path.basename(parts[1])
+            ours[fstab_src(line)[0]] = os.path.basename(parts[1])
     out = []
     for d in lsblk():
         if d.get('type') in ('rom',) or (d.get('name') or '').startswith('zram'):
             continue                 # CD і стиснена пам'ять — не диски з даними (snap-пакети відсіє squashfs нижче)
-        model = (d.get('model') or '').strip()
+        model = full_model(d.get('name') or '', d.get('model'))
         for p in (d.get('children') or [d]):
-            if not p.get('fstype') or p.get('fstype') in ('swap', 'LVM2_member', 'crypto_LUKS', 'squashfs'):
+            fs, uuid, label, ghost, key = p.get('fstype'), p.get('uuid') or '', p.get('label') or '', None, None
+            if not fs and p.get('type') == 'part' and p.get('partuuid') and not p.get('children'):
+                ghost = ghost_fs(p.get('path'))
+                if ghost:
+                    fs, uuid, label, key = ghost['fs'], ghost['uuid'] or p['partuuid'], ghost['label'], p['partuuid']
+            if not fs or fs in ('swap', 'LVM2_member', 'crypto_LUKS', 'squashfs', 'zfs_member', 'linux_raid_member'):
                 continue
             system = p.get('path') == sysdev or (p.get('mountpoint') or '') in ('/', '/boot', '/boot/efi')
-            out.append({'dev': p.get('path'), 'size': p.get('size'), 'fs': p.get('fstype'), 'label': p.get('label') or '',
-                        'uuid': p.get('uuid') or '', 'mountpoint': p.get('mountpoint') or '', 'model': model,
-                        'usb': d.get('tran') == 'usb', 'system': system, 'name': ours.get(p.get('uuid') or '')})
+            out.append({'dev': p.get('path'), 'size': p.get('size'), 'fs': fs, 'label': label,
+                        'uuid': uuid, 'mountpoint': p.get('mountpoint') or '', 'model': model,
+                        'usb': d.get('tran') == 'usb', 'system': system, 'name': ours.get(key or uuid),
+                        **({'partuuid': key, 'ghost': ghost['left']} if key else {})})
     return {'disks': out}
 
 
@@ -192,11 +236,13 @@ def do_mount(a):
     if disk['system']:
         raise Fail('Це системний диск, його не підключаємо як диск з даними')
     point = os.path.join(DISKS, name)
+    # розділ зі старими мітками ZFS/RAID: blkid не дає UUID і udev не робить by-uuid → у fstab за PARTUUID і з явним типом
+    src = 'PARTUUID=%s' % disk['partuuid'] if disk.get('partuuid') else 'UUID=%s' % uuid
     with LOCK:
         for l in read(FSTAB).splitlines():
-            if l.endswith(FSTAB_MARK) and f' {point} ' in l and not l.startswith(f'UUID={uuid} '):
+            if l.endswith(FSTAB_MARK) and f' {point} ' in l and not l.startswith(src + ' '):
                 raise Fail(f'Назва «{name}» вже зайнята іншим диском — дай цьому іншу (наприклад, {name}2)')
-        lines = [l for l in read(FSTAB).splitlines() if not (l.endswith(FSTAB_MARK) and (f'UUID={uuid} ' in l or f' {point} ' in l))]
+        lines = [l for l in read(FSTAB).splitlines() if not (l.endswith(FSTAB_MARK) and (l.startswith(src + ' ') or f' {point} ' in l))]
         fs = disk['fs']
         uidgid = 'uid={0},gid={0}'.format(USER_IDS()[0])
         if fs in ('ntfs', 'ntfs3'):
@@ -205,7 +251,9 @@ def do_mount(a):
             opts, fstype = f'nofail,x-systemd.device-timeout=10s,{uidgid},umask=022', fs
         else:
             opts, fstype = 'nofail,x-systemd.device-timeout=10s,noatime', 'auto'
-        lines.append(f'UUID={uuid} {point} {fstype} {opts} 0 2 {FSTAB_MARK}')
+        if fstype == 'auto' and disk.get('partuuid'):
+            fstype = disk['fs']                  # тут без явного типу mount не впорається (кілька підписів)
+        lines.append(f'{src} {point} {fstype} {opts} 0 2 {FSTAB_MARK}')
         with open(FSTAB + '.hata-tmp', 'w') as f:
             f.write('\n'.join(lines) + '\n')
         os.replace(FSTAB + '.hata-tmp', FSTAB)
@@ -662,7 +710,7 @@ def phys_disks():
         if not system and not ours:
             continue
         out.append({'dev': d.get('path'), 'kname': d.get('name'), 'names': (['система'] if system else []) + ours,
-                    'model': (d.get('model') or '').strip(), 'serial': (d.get('serial') or '').strip(),
+                    'model': full_model(d.get('name') or '', d.get('model')), 'serial': (d.get('serial') or '').strip(),
                     'size': int(d.get('size') or 0), 'rot': str(d.get('rota')) in ('1', 'True', 'true'),
                     'usb': d.get('tran') == 'usb', 'system': system, 'loop': d.get('type') == 'loop'})
     return out
@@ -998,10 +1046,11 @@ def keeper():
     while True:
         try:
             for line in read(FSTAB).splitlines():
-                if not line.endswith(FSTAB_MARK) or not line.startswith('UUID='):
+                if not line.endswith(FSTAB_MARK):
                     continue
-                uuid, point = line.split()[0][5:], line.split()[1]
-                if os.path.exists('/dev/disk/by-uuid/' + uuid) and not os.path.ismount(point):
+                key, devpath = fstab_src(line)
+                point = line.split()[1]
+                if devpath and os.path.exists(devpath) and not os.path.ismount(point):
                     with LOCK:
                         r = run(['mount', point], 60)
                     msg = 'з запізненням' if r.returncode == 0 else '— не вдалося: ' + r.stderr.strip()[-200:]

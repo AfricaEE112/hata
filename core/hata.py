@@ -122,7 +122,10 @@ def demo_gazda(req):
             {'dev': '/dev/sda1', 'size': 2000 * G, 'fs': 'ntfs', 'label': 'Media', 'uuid': 'A1B2-C3D4', 'mountpoint': '',
              'model': 'ST2000LM015', 'usb': False, 'system': False, 'name': DEMO_STATE['mounted'].get('A1B2-C3D4')},
             {'dev': '/dev/sdb1', 'size': 3000 * G, 'fs': 'ext4', 'label': 'archive', 'uuid': 'E5F6-0718', 'mountpoint': '',
-             'model': 'WD30EFRX', 'usb': True, 'system': False, 'name': DEMO_STATE['mounted'].get('E5F6-0718')}]}
+             'model': 'WD30EFRX', 'usb': True, 'system': False, 'name': DEMO_STATE['mounted'].get('E5F6-0718')},
+            {'dev': '/dev/sdc1', 'size': 3000 * G, 'fs': 'ntfs', 'label': 'Новий том', 'uuid': '7012A44612A41360', 'mountpoint': '',
+             'model': 'ST33000650NS', 'usb': True, 'system': False, 'name': DEMO_STATE['mounted'].get('7012A44612A41360'),
+             'partuuid': '0f1e2d3c-0000-4000-8000-000000000001', 'ghost': ['zfs_member «F_Pool»']}]}
     if d == 'mount':
         DEMO_STATE['mounted'][req['uuid']] = req['name']
         os.makedirs(os.path.join(DEMO_ROOT, req['name'], 'Фільми'), exist_ok=True)

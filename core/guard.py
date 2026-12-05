@@ -327,9 +327,9 @@ def watch(g, now, disks):
     known = remember(g, disks)
     mt = mounts()
     for line in fread(g.FSTAB).splitlines():
-        if not line.endswith(g.FSTAB_MARK) or not line.startswith('UUID='):
+        if not line.endswith(g.FSTAB_MARK) or not g.fstab_src(line)[0]:
             continue
-        uuid, point = line.split()[0][5:], line.split()[1]
+        point = line.split()[1]
         name = os.path.basename(point)
         src = mt.get(point)
         if src and src.startswith('/dev/'):
