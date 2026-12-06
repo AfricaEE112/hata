@@ -706,7 +706,14 @@ def wifi_link(iface):
 #    0 «ніколи» — тримати розкрученим;
 #    N хв       — не давати заснути раніше, а після N хв без читань/записів приспати самим (smartctl -s standby,now).
 # Для 0 і N: власний таймер диска вимикаємо (standby,off; apm,254 — щоб 2,5" не паркували головки щосекунди),
-# а таймер контролера в доці (його з Linux не вимкнути, у MAIWO — ~3 хв) перебиваємо крихітним читанням раз на 50 с.
+# а таймер контролера в доці (з Linux не змінити; у MAIWO із заводу вимкнений, 06.12 виставили 20 хв) перебиваємо
+# крихітним читанням раз на 50 с.
+#
+# «Тихі» мости (QUIET_BRIDGES, JMS578 у доці MAIWO): команду сну ігнорують, а БУДЬ-ЯКИЙ SMART-запит — навіть
+# -n standby — будить сплячий диск і скидає таймер сну мосту (у NVRAM виставлено DOCK_TIMER, 06.12). Тому:
+# SMART читаємо лише, коли на диску була робота за останні SMART_EVERY (або ми самі тримаємо його розкрученим);
+# після DOCK_TIMER без жодних звернень вважаємо, що його приспав док (by='dock'), з останніми відомими даними;
+# «N хв» = тримаємо читанням N − DOCK_TIMER, далі відпускаємо — решту відлічує док; команд сну не шлемо.
 
 SMART = {}        # пристрій → останнє прочитане (з часом)
 DISK_IO = {}      # sda → [ознака активності, з якого часу без змін, чи вже приспали]
@@ -719,6 +726,30 @@ TOUCHED = {}      # sda → скільки секторів прочитали �
 LC_HIST = {}      # пристрій → [(час, паркувань головок)] за останні ~2 год — щоб бачити, чи паркування вщухло
 SLEEP_CHECK = 90  # через скільки секунд після команди сну перевірити, чи диск справді заснув
 SLEEP_IGNORED = {}  # sda → серійник: міст відповів «ок» на команду сну, але диск крутиться далі (JMS578 у MAIWO)
+QUIET_BRIDGES = {'152d:0578'}   # JMicron JMS578 (док MAIWO)
+DOCK_TIMER = 20 * 60            # таймер сну мостів доку, с (JMMassProd, Standby Timer 20)
+LAST_HIT = {}     # sda → коли востаннє до диска зверталися будь-як: робота, SMART, наше читання
+BRIDGE = {}       # sda → (серійник, 'vvvv:pppp' USB-моста)
+
+
+def usb_bridge(d):
+    """VID:PID USB-моста, за яким стоїть диск (з sysfs), або ''."""
+    k = d['kname']
+    c = BRIDGE.get(k)
+    if c and c[0] == d['serial']:
+        return c[1]
+    vid, p = '', os.path.realpath('/sys/block/%s/device' % k)
+    while p and p != '/':
+        if os.path.exists(os.path.join(p, 'idVendor')):
+            vid = '%s:%s' % (read(os.path.join(p, 'idVendor')).strip(), read(os.path.join(p, 'idProduct')).strip())
+            break
+        p = os.path.dirname(p)
+    BRIDGE[k] = (d['serial'], vid)
+    return vid
+
+
+def quiet_bridge(d):
+    return bool(d.get('usb')) and not d.get('loop') and usb_bridge(d) in QUIET_BRIDGES
 
 
 def lc_note(dev, s):
@@ -924,18 +955,30 @@ def disk_care(now):
         TUNED.pop(k, None)
     for d in disks:
         dev, kname = d['dev'], d['kname']
+        quiet = quiet_bridge(d)
         io = disk_io(kname)
         st = DISK_IO.setdefault(kname, [io, now, False])
         if io != st[0]:
             DISK_IO[kname] = st = [io, now, False]
+            LAST_HIT[kname] = now
             smart_woke(dev)
+        LAST_HIT.setdefault(kname, now)
+        mins = sleep_mode(sleep, d)
+        ai = bool(keep_ai & set(d['names']))
+        hold = max(0, mins * 60 - DOCK_TIMER) if quiet else mins * 60   # скільки тримаємо читанням після роботи
+        holding = d['rot'] and (ai or mins == 0 or mins > 0 and not st[2] and now - st[1] < hold)
         cache = SMART.get(dev) or {}
         check = cache.get('check_at')       # після нашої команди сну ще не перевірили, чи диск справді заснув
         # приспали ми, перевірили, що спить, і ніхто не звертався — не питаємо: деякі мости від цього будять диск
         slept = cache.get('state') == 'standby' and cache.get('by') == 'hata' and not check
         due = now >= check if check else now - cache.get('at', 0) > SMART_EVERY
+        if quiet:
+            # кожен запит будить диск і скидає таймер доку — питаємо, лише коли диск і так працює
+            due = due and (now - st[1] < SMART_EVERY or holding) and cache.get('by') != 'dock'
         if not d['loop'] and not slept and due:
             got = smart_read(dev)
+            if quiet:
+                LAST_HIT[kname] = time.time()
             # хто приспав: Хата (запам'ятали, коли приспала) чи сам диск або док — для ТО
             by = cache.get('by') if cache.get('state') == 'standby' and cache.get('by') else 'disk'
             if got.get('state') == 'standby' and cache.get('state') not in (None, 'none'):
@@ -952,21 +995,23 @@ def disk_care(now):
                 cache = dict(got, at=now, **({'by': by} if got.get('state') == 'standby' else {}))
                 lc_note(dev, cache)
             SMART[dev] = cache
-        mins = sleep_mode(sleep, d)
-        ai = bool(keep_ai & set(d['names']))
+        if quiet and d['rot'] and cache.get('state') == 'active' and not holding and now - LAST_HIT[kname] >= DOCK_TIMER + 60:
+            # без жодних звернень довше за таймер доку — док його приспав; не перевіряємо (запит розбудив би)
+            SMART[dev] = dict(cache, state='standby', by='dock', at=now)
         if not d['rot'] or d['system'] or d['loop'] or mins < 0 and not ai:
             TUNED.pop(kname, None)
             continue
-        if mins >= 0 and (TUNED.get(kname) or (None,))[0] != d['serial']:
+        if mins >= 0 and not quiet and (TUNED.get(kname) or (None,))[0] != d['serial']:
             ok = smartctl_set(dev, 'standby,off', 'apm,254')
             TUNED[kname] = (d['serial'], ok)
             print('gazda: диск %s — власний таймер сну %s' % ('/'.join(d['names']), 'вимкнено' if ok else 'вимкнути не вдалося (тримаю читанням)'), flush=True)
-        if (ai or mins == 0 or not st[2] and now - st[1] < mins * 60) and now - PINGED.get(kname, 0) >= KEEPALIVE_EVERY:
+        if (ai or mins == 0 or not st[2] and now - st[1] < hold) and now - PINGED.get(kname, 0) >= KEEPALIVE_EVERY:
             PINGED[kname] = now
             if ai:
                 st[2] = False             # після черги рахуємо простій заново, а не «вже приспали»
             try:
                 touch_disk(dev, d['size'])
+                LAST_HIT[kname] = now
                 TOUCHED[kname] = TOUCHED.get(kname, 0) + 8
                 st[0] = disk_io(kname)            # своє читання за роботу не рахуємо
                 smart_woke(dev)
@@ -974,9 +1019,9 @@ def disk_care(now):
                 if KEEPER_SAID.get(dev) != str(e):
                     print('gazda: не вдалося торкнутись диска %s: %s' % (dev, e), flush=True)
                     KEEPER_SAID[dev] = str(e)
-        if mins > 0 and not ai and not st[2] and now - st[1] >= mins * 60:
+        if mins > 0 and not ai and not st[2] and now - st[1] >= hold:
             st[2] = True                  # далі не «торкаємось» — диск може заснути
-            if SLEEP_IGNORED.get(kname) == d['serial']:
+            if quiet or SLEEP_IGNORED.get(kname) == d['serial']:
                 continue                  # команду цей міст ігнорує — лишаємо сон таймеру доку
             r = run(['smartctl', '-s', 'standby,now', dev], 30)
             if r.returncode & 3:
@@ -999,6 +1044,7 @@ def do_disk_health(a):
         SMART[dev] = dict(smart_read(dev, wake=True), at=time.time())
         lc_note(dev, SMART[dev])
         DISK_IO[disks[dev]['kname']] = [disk_io(disks[dev]['kname']), time.time(), False]
+        LAST_HIT[disks[dev]['kname']] = time.time()
     elif op == 'sleep':
         dev, mins = a.get('dev'), a.get('minutes')
         if dev not in disks:
@@ -1049,6 +1095,7 @@ def do_disk_health(a):
         tuned = TUNED.get(d['kname'])
         out.append(dict(d, smart=sm, sleep=sleep_mode(sleep, d), tuned=tuned[1] if tuned else None,
                         idle=int(now - io[1]) if io else None, sleepable=d['rot'] and not d['system'] and not d['loop'], sleep_ignored=SLEEP_IGNORED.get(d['kname']) == d['serial'],
+                        dock=DOCK_TIMER // 60 if quiet_bridge(d) else None,
                         usage={n: usage(os.path.join(DISKS, n)) for n in d['names'] if n != 'система'}))
     out.sort(key=lambda d: (not d['system'], d['names']))
     import guard

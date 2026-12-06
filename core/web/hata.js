@@ -1437,9 +1437,15 @@ function diskVerdict(d) {
 
 function sleepNote(d) {
   const s = d.smart || {};
-  const now = s.state === 'standby' ? 'Зараз спить — прокинеться сам, щойно щось знадобиться (кілька секунд розкрутки).'
+  const now = s.state === 'standby' && s.by === 'dock' ? `Зараз спить — приспав док після ${d.dock} хв без звернень. Не перевіряю: через цей міст будь-який запит будить диск, тож температура й стан — останні відомі. Прокинеться сам, щойно щось знадобиться.`
+    : s.state === 'standby' ? 'Зараз спить — прокинеться сам, щойно щось знадобиться (кілька секунд розкрутки).'
     : d.idle != null && d.sleep !== 0 ? `Без роботи ${d.idle < 60 ? 'менше хвилини' : Math.round(d.idle / 60) + ' хв'}.` : '';
   const own = d.tuned === false ? ' Диск не прийняв команду вимкнути власний таймер — тримаю лише читанням.' : '';
+  if (d.dock) {
+    const tail = ' SMART читаю лише, коли диск працює: через цей міст будь-який запит будить диск і скидає таймер доку.';
+    if (d.sleep < 0) return `${now} Хата не втручається: док присипляє диск сам через ${d.dock} хв без звернень.${tail}`;
+    if (d.sleep > 0) return `${now} Засне через ${minsText(Math.max(d.sleep, d.dock))} без роботи: ${d.sleep > d.dock ? `${d.sleep - d.dock} хв тримаю читанням, далі ` : ''}док присипляє за власним таймером (${d.dock} хв) — команду сну цей міст не передає${d.sleep < d.dock ? ', тож раніше не вийде' : ''}.${tail}`;
+  }
   if (d.sleep < 0) return `${now} Хата не втручається: диск чи док засинають за своїм таймером (деякі доки — вже за 2–3 хв).`;
   if (d.sleep === 0) return `Тримаю розкрученим: власний таймер диска вимкнено, і раз на хвилину читаю 4 КБ, щоб док не приспав.${own} Відео стартує без затримки; ціна — кілька ват, тепло й шум.`;
   if (d.sleep_ignored) return `${now} До ${minsText(d.sleep)} без роботи не дам заснути, далі відпускаю диск. Приспати сама не можу: міст доку відповідає «ок» на команду сну, але не передає її диску, — засне за власним таймером доку, якщо ніщо не звертатиметься.${own}`;
@@ -1449,7 +1455,7 @@ function sleepNote(d) {
 function diskCard(d, choices) {
   const s = d.smart || {}, [lvl, text, more] = diskVerdict(d);
   const kind = (d.rot ? 'HDD' : d.loop ? 'файл-диск' : 'SSD') + (d.usb ? ' · USB' : d.system ? ' · внутрішній' : '');
-  const state = d.loop ? '' : s.state === 'standby' && s.check_at ? '<span class="okdot off"></span>засинає?' : s.state === 'standby' ? '<span class="okdot off"></span>спить' : s.state === 'active' ? '<span class="okdot"></span>працює' : '';
+  const state = d.loop ? '' : s.state === 'standby' && s.check_at ? '<span class="okdot off"></span>засинає?' : s.state === 'standby' ? `<span class="okdot off"></span>спить${s.by === 'dock' ? ' (док)' : ''}` : s.state === 'active' ? '<span class="okdot"></span>працює' : '';
   const t = s.temp;
   const rows = [
     ['робота', hoursText(s.hours)], ['увімкнень', s.cycles != null ? s.cycles.toLocaleString('uk-UA') : null],
