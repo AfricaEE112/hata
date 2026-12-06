@@ -1,0 +1,16 @@
+Dec 06 13:07:20 runnervmdxvd2 systemd[1]: Started gazda.service - Hata: gazda — системні дії для панелі (root, білий список).
+Dec 06 13:07:20 runnervmdxvd2 python3[9687]: gazda сторож: правило udev для USB-дисків записано
+Dec 06 13:07:20 runnervmdxvd2 python3[9687]: gazda слухає /run/hata/gazda.sock
+Dec 06 13:07:20 runnervmdxvd2 systemd[1]: Started hata-screen.service - Hata: статус і QR-код на екрані ноутбука (tty1).
+Dec 06 13:07:20 runnervmdxvd2 systemd[1]: Started hata.service - Hata: панель домашнього сервера.
+Dec 06 13:07:20 runnervmdxvd2 systemd[1]: hata-screen.service: Deactivated successfully.
+Dec 06 13:07:20 runnervmdxvd2 python3[9771]: Hata: панель на порту 80
+Dec 06 13:07:23 runnervmdxvd2 systemd[1]: hata-screen.service: Scheduled restart job, restart counter is at 1.
+Dec 06 13:07:23 runnervmdxvd2 systemd[1]: Started hata-screen.service - Hata: статус і QR-код на екрані ноутбука (tty1).
+Dec 06 13:07:23 runnervmdxvd2 python3[9816]: hata-screen: старт, stdout=/dev/tty1
+Dec 06 13:08:12 runnervmdxvd2 systemd[1]: Started vidbox.service - Hata: VidBox — домашній відеосервер.
+Dec 06 13:08:12 runnervmdxvd2 systemd[1]: Stopping vidbox.service - Hata: VidBox — домашній відеосервер...
+Dec 06 13:08:12 runnervmdxvd2 systemd[1]: vidbox.service: Deactivated successfully.
+Dec 06 13:08:12 runnervmdxvd2 systemd[1]: Stopped vidbox.service - Hata: VidBox — домашній відеосервер.
+Dec 06 13:08:12 runnervmdxvd2 systemd[1]: Started vidbox.service - Hata: VidBox — домашній відеосервер.
+Dec 06 13:08:25 runnervmdxvd2 python3[9771]: Копії: готово — 2026-12-06 13-08, 16 файлів
