@@ -372,6 +372,7 @@ OFF_RULES = [      # (шаблон у журналі попереднього з
     (re.compile(r'Power key pressed', re.I), 'кнопкою живлення'),
     (re.compile(r'gazda: (reboot|poweroff) з панелі'), 'з панелі Хати'),
     (re.compile(r'critical battery|battery is (critically )?low|Critical power level', re.I), 'села батарея'),
+    (re.compile(r'gazda: poweroff — села батарея'), 'Хата вимкнула акуратно — сідала батарея'),
 ]
 
 
