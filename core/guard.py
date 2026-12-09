@@ -14,12 +14,20 @@
   - диск з fstab зник — до трьох спроб оживити його міст: перепідключити програмно (unbind/bind) або
     вимкнути-ввімкнути живлення USB-порту; далі змонтує keeper, а VidBox сам помітить диск і продовжить чергу;
   - не вийшло — подія «перепідключи диск або перевір живлення доку». Хаби й пристрої з мережею не чіпаємо ніколи.
+
+Живлення:
+  - док із кнопкою (MAIWO) після світла сам не завжди вмикається; якщо є плата DockFan (/etc/dockfan.env), а за
+    15 хв після повернення світла чи старту системи мостів доку немає — «натискаємо» кнопку через плату (до 3 разів);
+  - на батареї при BAT_OFF % і менше — акуратно вимикаємо сервер, щоб не впав без завершення роботи.
 """
 import glob
 import json
 import os
 import re
+import subprocess
 import time
+import urllib.parse
+import urllib.request
 
 UDEV_RULES = '/etc/udev/rules.d/90-hata-usb-disks.rules'
 RULES = '''# Хата (gazda): USB-диски й мости не присипляти й дати їм більше часу на відповідь.
@@ -370,8 +378,105 @@ def dur(s):
     return '%d с' % s if s < 90 else '%d хв' % round(s / 60) if s < 5400 else '%d год %d хв' % (s // 3600, s % 3600 // 60)
 
 
+# ───────────────────────── живлення: док і батарея ─────────────────────────
+
+DOCK_IDS = {('152d', '0578')}   # мости відсіків доку MAIWO (JMS578); видно, лише коли док увімкнений
+DOCK_ENV = '/etc/dockfan.env'
+DOCK_WINDOW = 15 * 60           # натискаємо лише стільки часу після повернення світла чи старту системи
+DOCK_WAIT = 45                  # стільки док має бути відсутнім, перш ніж натиснути (сам може ввімкнутись)
+DOCK_TRIES = 3
+DOCK_GAP = 90
+BAT_OFF = 8
+P = {'ac': None, 'ac_at': 0, 'gone_at': None, 'tries': 0, 'last': 0, 'said': None, 'low': 0}
+
+
+def dock_cfg():
+    c = {}
+    for line in fread(DOCK_ENV).splitlines():
+        k, _, v = line.partition('=')
+        c[k.strip()] = v.strip().strip('"')
+    return c if c.get('FAN_BASE') else None
+
+
+def dock_on():
+    for p in glob.glob('/sys/bus/usb/devices/*/idVendor'):
+        d = os.path.dirname(p)
+        if (fread(p), fread(d + '/idProduct')) in DOCK_IDS:
+            return True
+    return False
+
+
+def press_dock(c):
+    req = urllib.request.Request(c['FAN_BASE'].rstrip('/') + '/api/press', data=b'', method='POST',
+                                 headers={'X-Fan-Key': c.get('FAN_KEY', '')})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return r.status == 200
+
+
+def uptime():
+    try:
+        return float(fread('/proc/uptime').split()[0])
+    except (ValueError, IndexError):
+        return 1e9
+
+
+def power_care(g, now):
+    b = g.battery()
+    if not b:
+        return
+    ac = bool(b.get('ac'))
+    if P['ac'] is not None and ac and not P['ac']:
+        P.update(ac_at=now, tries=0, said=None)        # світло повернулось — нове вікно для кнопки доку
+    P['ac'] = ac
+    # батарея: два заміри поспіль (≈40 с) нижче порога — вимикаємо акуратно
+    if not ac and b.get('pct') is not None and b['pct'] <= BAT_OFF and b.get('status') != 'Charging':
+        P['low'] += 1
+        if P['low'] == 2:                                # лише раз — далі систему вже вимикає systemd
+            event(g, 'power', 'server', 'red', 'Батарея майже сіла (%d%%), світла немає — вимикаю сервер акуратно, '
+                  'щоб не впав без завершення роботи. Увімкни кнопкою, коли повернеться світло.' % b['pct'])
+            print('gazda: poweroff — села батарея (%d%%)' % b['pct'], flush=True)
+            subprocess.run(['systemctl', 'poweroff'], timeout=30)
+            return
+    else:
+        P['low'] = 0
+    # док: лише з платою DockFan, на світлі, у вікні після повернення світла чи старту системи
+    c = dock_cfg()
+    if not c or not ac:
+        return
+    if dock_on():
+        if P['tries']:
+            event(g, 'guard', 'dock', 'acc', 'Док увімкнувся після «натискання» кнопки через плату DockFan (спроба %d)' % P['tries'])
+        P.update(gone_at=None, tries=0, said=None)
+        return
+    if P['gone_at'] is None:
+        P['gone_at'] = now
+    start = max(P['ac_at'], now - uptime())
+    if now - start > DOCK_WINDOW or now - P['gone_at'] < DOCK_WAIT:
+        return
+    if P['tries'] >= DOCK_TRIES:
+        if P['said'] != 'fail':
+            event(g, 'guard', 'dock', 'red', 'Док не ввімкнувся після %d «натискань» через плату DockFan — '
+                  'перевір його блок живлення й провідки до кнопки' % DOCK_TRIES)
+            P['said'] = 'fail'
+        return
+    if now - P['last'] < DOCK_GAP:
+        return
+    P['last'] = now
+    P['tries'] += 1
+    try:
+        press_dock(c)
+        event(g, 'guard', 'dock', 'yel', 'Після світла док не ввімкнувся — «натиснула» його кнопку через плату DockFan '
+              '(спроба %d з %d)' % (P['tries'], DOCK_TRIES))
+    except OSError as e:
+        event(g, 'guard', 'dock', 'yel', 'Хотіла ввімкнути док через плату DockFan, але вона не відповідає (%s)' % e)
+
+
 def care(g, now):
     """Усе разом — з keeper."""
+    try:
+        power_care(g, now)
+    except Exception as e:
+        print('gazda сторож живлення:', repr(e), flush=True)
     disks = g.phys_disks()
     usb_care(g, disks)
     watch(g, now, disks)
