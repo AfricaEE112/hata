@@ -777,17 +777,30 @@ def lsblk_tree():
         return []
 
 
-IDENT = {}        # (пристрій, серійник від мосту) → справжній серійник диска з ATA IDENTIFY
+IDENT = {}        # (пристрій, серійник від мосту, diskseq) → справжній серійник диска з ATA IDENTIFY
+DSEQ = {}         # sda → diskseq ядра: змінюється щоразу, коли під цим ім'ям з'являється (інший) диск
+
+
+def disk_seq(kname):
+    return read('/sys/block/%s/diskseq' % kname).strip() or None
+
+
+def forget_disk(dev, kname):
+    """Під ім'ям sdX тепер інший диск (док перепідключився, імена перемішались) — забути все, що знали про старий."""
+    for d in (SMART, LC_HIST):
+        d.pop(dev, None)
+    for d in (DISK_IO, TUNED, PINGED, TOUCHED, SLEEP_IGNORED, LAST_HIT, BRIDGE):
+        d.pop(kname, None)
 
 
 def true_serial(dev, bridge):
     """Справжній серійник диска (smartctl -i через SAT). Мости в доках часто дають усім дискам однаковий серійник
     (у Maiwo — 000000004BA8 на всі чотири) — тоді ТО змішувало диски в один, а налаштування сну були спільні.
     IDENTIFY відповідає електроніка диска — платтери не розкручує. Запам'ятовуємо до перепідключення."""
-    key = (dev, bridge)
+    key = (dev, bridge, disk_seq(os.path.basename(dev)))
     if key in IDENT:
         return IDENT[key]
-    sn = ((SMART.get(dev) or {}).get('serial') or '').strip()
+    sn = ((SMART.get(dev) or {}).get('serial') or '').strip()     # кеш чистий: phys_disks скидає його при зміні diskseq
     if not sn:
         for extra in ([], ['-d', 'sat'], ['-d', 'sat,12']):
             try:
@@ -822,6 +835,14 @@ def phys_disks():
                     'model': full_model(d.get('name') or '', d.get('model')), 'serial': (d.get('serial') or '').strip(),
                     'size': int(d.get('size') or 0), 'rot': str(d.get('rota')) in ('1', 'True', 'true'),
                     'usb': d.get('tran') == 'usb', 'system': system, 'loop': d.get('type') == 'loop'})
+    for d in out:
+        if d['loop'] or not d['kname']:
+            continue
+        sq = disk_seq(d['kname'])
+        if sq and DSEQ.get(d['kname']) not in (None, sq):
+            forget_disk(d['dev'], d['kname'])   # інакше дані й серійник попереднього диска «переїдуть» на цей
+        if sq:
+            DSEQ[d['kname']] = sq
     seen = {}
     for d in out:
         seen[d['serial']] = seen.get(d['serial'], 0) + 1
