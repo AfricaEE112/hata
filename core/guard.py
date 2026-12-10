@@ -26,6 +26,7 @@ import os
 import re
 import subprocess
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -408,10 +409,16 @@ def dock_on():
 
 
 def press_dock(c):
+    """True — натиснула; False — плата каже, що док уже увімкнений (її датчик), тож не тиснемо."""
     req = urllib.request.Request(c['FAN_BASE'].rstrip('/') + '/api/press', data=b'', method='POST',
                                  headers={'X-Fan-Key': c.get('FAN_KEY', '')})
-    with urllib.request.urlopen(req, timeout=5) as r:
-        return r.status == 200
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status == 200
+    except urllib.error.HTTPError as e:
+        if e.code == 409:
+            return False
+        raise
 
 
 def uptime():
@@ -465,7 +472,12 @@ def power_care(g, now):
     P['last'] = now
     P['tries'] += 1
     try:
-        press_dock(c)
+        if not press_dock(c):
+            P['tries'] = DOCK_TRIES
+            P['said'] = 'fail'
+            event(g, 'guard', 'dock', 'yel', 'Док увімкнений (так каже датчик плати DockFan), але Хата його по USB не бачить — '
+                  'перевір USB-кабель доку')
+            return
         event(g, 'guard', 'dock', 'yel', 'Після світла док не ввімкнувся — «натиснула» його кнопку через плату DockFan '
               '(спроба %d з %d)' % (P['tries'], DOCK_TRIES))
     except OSError as e:
