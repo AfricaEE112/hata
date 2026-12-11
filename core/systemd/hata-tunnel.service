@@ -1,0 +1,28 @@
+[Unit]
+Description=Hata: тунель Cloudflare (публічні двері для апок)
+After=network-online.target hata.service
+Wants=network-online.target
+
+[Service]
+# Токен тунелю пише gazda, коли в панелі натискають «Підключити» (Мережа → Домен).
+EnvironmentFile=/etc/hata/tunnel.env
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 run
+Restart=always
+RestartSec=10
+# cloudflared лише ходить у мережу — жодних прав і файлів.
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

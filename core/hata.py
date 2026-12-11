@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import files   # noqa: E402 — модуль «Файли» поруч
 import house   # noqa: E402 — розділ «Будинок» (заміри від ESP)
 import backup  # noqa: E402 — розділ «Копії»
+import domain  # noqa: E402 — «Мережа → Домен»: тунель Cloudflare і публічні двері
 import health  # noqa: E402 — лише для демо (справжнє ТО — у gazda)
 # «Організм» — окремий модуль у apps/organism/ (дані з браслета через телефон)
 ORG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'apps', 'organism')
@@ -63,6 +64,7 @@ def load():
     c.setdefault('password_hash', '')
     c.setdefault('setup_done', False)
     c.setdefault('house_key', secrets.token_hex(12))     # ключ для плат ESP (X-Hata-Key)
+    c.setdefault('domain', {})     # домен на Cloudflare (core/domain.py): токен API, зона, тунель, публічне ім'я
     return c
 
 
@@ -241,6 +243,12 @@ def demo_gazda(req):
     if d == 'unmount':
         DEMO_STATE['mounted'] = {k: v for k, v in DEMO_STATE['mounted'].items() if v != req.get('name')}
         return {'ok': True}
+    if d == 'tunnel':
+        op = req.get('op')
+        if op in ('up', 'down'):
+            DEMO_STATE['tunnel'] = op == 'up'
+        on = DEMO_STATE.get('tunnel', False)
+        return {'ok': True, 'installed': on, 'active': on, 'ready': on, 'configured': on}
     if d == 'tailscale':   # off → (up) чекає входу → (up ще раз) працює
         if req.get('op') == 'up':
             DEMO_STATE['ts'] = 'Running' if DEMO_STATE['ts'] == 'NeedsLogin' else 'NeedsLogin'
@@ -744,6 +752,52 @@ def lan_ips():
     return ips
 
 
+# ───────────────────────── домен і тунель ─────────────────────────
+
+def domain_status():
+    """Для сторінки «Домен»: що налаштовано в Cloudflare, чи працює cloudflared на Хаті, чи відповідає адреса ззовні."""
+    d = CONF.get('domain') or {}
+    st = {'configured': bool(d.get('tunnel')), 'host': d.get('host', ''), 'zone': d.get('zone', ''), 'sub': d.get('sub', 'api'),
+          'public': sorted(p for _, p in domain.PUBLIC), 'local': gazda({'do': 'tunnel', 'op': 'status'}, 20)}
+    if st['configured']:
+        try:
+            st['remote'] = domain.remote(d)
+        except domain.Bad as e:
+            st['remote'] = {'status': 'помилка', 'error': str(e)}
+        st['reachable'] = None if DEMO else domain.reachable(d['host'])
+    return st
+
+
+def domain_connect(d):
+    try:
+        cfg, run_token = domain.connect(d.get('token') or (CONF.get('domain') or {}).get('token', ''), d.get('sub'), d.get('zone'))
+    except domain.Bad as e:
+        return {'ok': False, 'error': str(e)}
+    with LOCK:
+        CONF['domain'] = cfg
+        save(CONF)
+    r = gazda({'do': 'tunnel', 'op': 'up', 'token': run_token}, 1200)
+    if r.get('ok') is False:
+        return {'ok': False, 'error': 'У Cloudflare все готово, але на Хаті тунель не запустився: ' + r.get('error', '')}
+    return dict(ok=True, **domain_status())
+
+
+def domain_disconnect():
+    r = gazda({'do': 'tunnel', 'op': 'down'}, 120)
+    errs = domain.disconnect(CONF['domain']) if (CONF.get('domain') or {}).get('tunnel') else []
+    with LOCK:
+        CONF['domain'] = {}
+        save(CONF)
+    warn = ([r['error']] if r.get('ok') is False else []) + errs
+    return {'ok': True, 'warn': ' '.join(warn)[:500]}
+
+
+def public_url():
+    """https://<ім'я>.<домен>, якщо тунель налаштовано, — для апок, що мають працювати без Tailscale."""
+    h = (CONF.get('domain') or {}).get('host')
+    return 'https://' + h if h else ''
+
+
 # ───────────────────────── HTTP ─────────────────────────
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -775,6 +829,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return json.loads(self.rfile.read(n) or b'{}')
         except ValueError:
             return {}
+
+    def from_cloudflare(self):
+        """Запит прийшов через Cloudflare (тунель). На порт панелі такого бути не повинно — хіба хтось вручну спрямував
+        тунель на панель. Тоді пускаємо лише те, що вміють публічні двері, і нічого з панелі."""
+        return bool(self.headers.get('Cf-Connecting-IP') or self.headers.get('Cf-Ray'))
+
+    def refuse_public(self, method):
+        if self.from_cloudflare() and not domain.is_public(method, urllib.parse.urlparse(self.path).path):
+            if method in ('POST', 'PUT'):
+                n = int(self.headers.get('Content-Length') or 0)
+                if 0 < n <= 1 << 20:
+                    self.rfile.read(n)
+            self.close_connection = True
+            self.json({'error': 'Панель Хати не відкривається з інтернету'}, 403)
+            return True
+        return False
 
     def authed(self):
         t = token()
@@ -811,6 +881,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
+        if self.refuse_public('GET'):
+            return
         u = urllib.parse.urlparse(self.path)
         p, qs = u.path, urllib.parse.parse_qs(u.query, keep_blank_values=True)
         if p == '/api/ping':
@@ -828,6 +900,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             st['vidbox'] = {'port': VB_PORT}
             st['ips'] = lan_ips()
             st['tailscale'] = gazda({'do': 'tailscale', 'op': 'status'}, 30)
+            st['domain'] = {'host': (CONF.get('domain') or {}).get('host', '')}
             return self.json(st)
         if p == '/api/disks':
             return self.json(gazda({'do': 'disks'}, 60))
@@ -835,6 +908,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json(list_dirs(qs.get('path', [''])[0]))
         if p == '/api/tailscale':
             return self.json(gazda({'do': 'tailscale', 'op': 'status'}, 30))
+        if p == '/api/domain':
+            return self.json(domain_status())
         if p == '/api/net':
             r = net_ifaces()
             r['wifi'] = gazda({'do': 'wifi', 'op': 'status'}, 20)
@@ -911,7 +986,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             extra = {} if 'inline' in qs else {'Content-Disposition': 'attachment; filename="%s"' % name}
             return self.send(200, body, ctype, extra)
         if p.startswith('/api/organism/'):
-            r = organism.api_get(p, qs, self.base_url())
+            r = organism.api_get(p, qs, public_url() or self.base_url())    # з доменом телефон шле дані й без Tailscale
             if r is not None:
                 return self.json(r)
         return self.json({'error': 'not found'}, 404)
@@ -1006,6 +1081,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_PUT(self):
         """Завантаження файла з браузера: PUT /api/files/upload?dir=…&name=… , тіло — сам файл."""
+        if self.refuse_public('PUT'):
+            return
         u = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(u.query, keep_blank_values=True)
         if u.path != '/api/files/upload':
@@ -1029,6 +1106,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.json(dict(ok=True, **r))
 
     def do_POST(self):
+        if self.refuse_public('POST'):
+            return
         p = urllib.parse.urlparse(self.path).path
         if p == '/api/house/ingest':       # від плат ESP: не за паролем панелі, а за ключем
             key = self.headers.get('X-Hata-Key') or ''
@@ -1075,6 +1154,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json(gazda({'do': 'unmount', 'name': d.get('name')}, 120))
         if p == '/api/tailscale':
             return self.json(gazda({'do': 'tailscale', 'op': d.get('op', 'up')}, 700))
+        if p == '/api/domain':
+            op = d.get('op')
+            if op == 'connect':
+                return self.json(domain_connect(d))
+            if op == 'disconnect':
+                return self.json(domain_disconnect())
+            return self.json({'ok': False, 'error': 'Невідома дія'}, 400)
         if p == '/api/battery':
             return self.json(gazda({'do': 'battery_limit', 'value': d.get('value')}, 30))
         if p == '/api/service':
@@ -1214,6 +1300,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.json({'error': 'not found'}, 404)
 
 
+class PublicHandler(Handler):
+    """Публічні двері (лише 127.0.0.1, сюди веде тунель Cloudflare): тільки domain.PUBLIC, решта — 404.
+    Навіть якщо тунель налаштують неправильно, панель і файли звідси недоступні."""
+    server_version = 'Hata-public'
+
+    def _gate(self, method):
+        if domain.is_public(method, urllib.parse.urlparse(self.path).path):
+            ip = self.headers.get('Cf-Connecting-IP')
+            if ip:
+                self.client_address = (ip[:64], self.client_address[1])     # справжня адреса телефона — для журналу
+            return True
+        if method in ('POST', 'PUT'):
+            n = int(self.headers.get('Content-Length') or 0)
+            if 0 < n <= 1 << 20:
+                self.rfile.read(n)
+        self.close_connection = True
+        self.json({'error': 'not found'}, 404)
+        return False
+
+    def from_cloudflare(self):
+        return False            # двері й так пускають лише PUBLIC
+
+    def do_GET(self):
+        if self._gate('GET'):
+            Handler.do_GET(self)
+
+    def do_HEAD(self):
+        self.json({'error': 'not found'}, 404)
+
+    def do_POST(self):
+        if self._gate('POST'):
+            Handler.do_POST(self)
+
+    def do_PUT(self):
+        self._gate('PUT')
+
+
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -1226,6 +1349,8 @@ def main():
     house.init(DATA)
     organism.init(DATA)
     threading.Thread(target=bk_scheduler, daemon=True).start()
+    pub = Server(('127.0.0.1', domain.PUBLIC_PORT), PublicHandler)     # публічні двері для тунелю
+    threading.Thread(target=pub.serve_forever, daemon=True).start()
     srv = Server(('0.0.0.0', PORT), Handler)
     print('Hata: панель на порту %d%s' % (PORT, ' (демо без gazda)' if DEMO else ''), flush=True)
     srv.serve_forever()

@@ -471,6 +471,90 @@ def do_tailscale(a):
     raise Fail('Невідома дія з Tailscale')
 
 
+# ───────────────────────── тунель Cloudflare ─────────────────────────
+# Усе в Cloudflare (тунель, DNS) налаштовує панель через API (core/domain.py). gazda лише ставить cloudflared
+# і запускає службу hata-tunnel з токеном тунелю. Токен лежить у /etc/hata/tunnel.env (лише root).
+
+TUNNEL_ENV = '/etc/hata/tunnel.env'
+TUNNEL_UNIT = 'hata-tunnel.service'
+TUNNEL_TOKEN_RE = re.compile(r'^[A-Za-z0-9+/=_-]{40,4096}$')
+CF_KEY = '/usr/share/keyrings/cloudflare-main.gpg'
+CF_LIST = '/etc/apt/sources.list.d/cloudflared.list'
+
+
+def tunnel_status():
+    active = run(['systemctl', 'is-active', TUNNEL_UNIT], 15).stdout.strip()
+    ready = False
+    if active == 'active':
+        try:
+            import urllib.request
+            with urllib.request.urlopen('http://127.0.0.1:20241/ready', timeout=3) as r:
+                ready = r.status == 200
+        except OSError:
+            pass
+    return {'installed': bool(shutil.which('cloudflared')), 'active': active == 'active', 'ready': ready,
+            'configured': os.path.exists(TUNNEL_ENV)}
+
+
+def tunnel_install():
+    """cloudflared з офіційного репозиторію Cloudflare (оновлюється разом із системою)."""
+    if shutil.which('cloudflared'):
+        return
+    os.makedirs(os.path.dirname(CF_KEY), exist_ok=True)
+    run(['curl', '-fsSL', '-o', CF_KEY + '.tmp', 'https://pkg.cloudflare.com/cloudflare-main.gpg'], 120, check=True)
+    os.chmod(CF_KEY + '.tmp', 0o644)
+    os.replace(CF_KEY + '.tmp', CF_KEY)
+    with open(CF_LIST, 'w') as f:
+        f.write('deb [signed-by=%s] https://pkg.cloudflare.com/cloudflared any main\n' % CF_KEY)
+    # оновлюємо лише цей список — швидше, і чужі зламані репозиторії не заважають
+    run(['apt-get', 'update', '-o', 'Dir::Etc::sourcelist=' + CF_LIST, '-o', 'Dir::Etc::sourceparts=-',
+         '-o', 'APT::Get::List-Cleanup=0'], 300, check=True)
+    r = subprocess.run(['apt-get', 'install', '-y', '-o', 'DPkg::Lock::Timeout=300', 'cloudflared'], timeout=900,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                       env=dict(os.environ, DEBIAN_FRONTEND='noninteractive'))
+    if r.returncode or not shutil.which('cloudflared'):
+        raise Fail('Не вдалося встановити cloudflared: ' + r.stdout.strip()[-300:])
+
+
+def do_tunnel(a):
+    op = a.get('op', 'status')
+    if op == 'status':
+        return tunnel_status()
+    if op == 'up':
+        tok = str(a.get('token') or '')
+        if not TUNNEL_TOKEN_RE.match(tok):
+            raise Fail('Неправильний токен тунелю')
+        with LOCK:
+            tunnel_install()
+            os.makedirs(os.path.dirname(TUNNEL_ENV), mode=0o755, exist_ok=True)
+            old = os.umask(0o077)
+            try:
+                with open(TUNNEL_ENV + '.tmp', 'w') as f:
+                    f.write('TUNNEL_TOKEN=%s\n' % tok)
+            finally:
+                os.umask(old)
+            os.replace(TUNNEL_ENV + '.tmp', TUNNEL_ENV)
+            unit = os.path.join('/etc/systemd/system', TUNNEL_UNIT)
+            if not os.path.exists(unit):                         # служба з'явилась у цьому оновленні
+                shutil.copy(os.path.join(SRC, 'core', 'systemd', TUNNEL_UNIT), unit)
+            run(['systemctl', 'daemon-reload'], 60)
+            run(['systemctl', 'enable', '-q', TUNNEL_UNIT], 60, check=True)
+            run(['systemctl', 'restart', TUNNEL_UNIT], 60, check=True)
+        for _ in range(30):                                       # з'єднання з Cloudflare — кілька секунд
+            st = tunnel_status()
+            if st['ready']:
+                break
+            time.sleep(1)
+        return st
+    if op == 'down':
+        with LOCK:
+            run(['systemctl', 'disable', '--now', '-q', TUNNEL_UNIT], 60)
+            if os.path.exists(TUNNEL_ENV):
+                os.remove(TUNNEL_ENV)
+        return tunnel_status()
+    raise Fail('Невідома дія з тунелем')
+
+
 # ───────────────────────── оновлення з відкатом ─────────────────────────
 
 def git(*args, timeout=600):
@@ -1625,6 +1709,7 @@ ACTIONS = {
     'service': do_service,
     'power': do_power,
     'tailscale': do_tailscale,
+    'tunnel': do_tunnel,
     'update': do_update,
     'update_check': do_update_check,
     'journal': do_journal,
