@@ -6,10 +6,15 @@
 - публічні двері пускають лише /api/ping і прийом «Організму», на решту — 404;
 - панель відмовляє запитам, що прийшли через Cloudflare (навіть якщо тунель вручну спрямують на неї);
 - «Організм» дає телефону адресу домену;
-- «Від'єднати» прибирає DNS-запис і тунель.
+- «Від'єднати» прибирає DNS-запис і тунель;
+- панель з інтернету за Cloudflare Access: застосунок і політика з запрошеними, правило тунелю, DNS;
+  панель пускає запит з Cloudflare лише з дійсним підписаним токеном Access запрошеної адреси (RS256 з openssl);
+  список запрошених міняється, «Закрити» прибирає все.
 
 Запуск:  python3 core/ci/domain_test.py
 """
+import base64
+import hashlib
 import http.server
 import json
 import os
@@ -26,7 +31,8 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TOKEN = 'cf_test_token_0123456789abcdef'
 ACC, ZONE = 'acc1', 'zone1'
-CF = {'tunnels': {}, 'config': {}, 'dns': {}, 'calls': []}
+CF = {'tunnels': {}, 'config': {}, 'dns': {}, 'calls': [], 'apps': {}, 'policies': {}, 'jwks': {}}
+TEAM = 'hata.cloudflareaccess.com'
 
 
 def free_port():
@@ -50,11 +56,21 @@ class FakeCF(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def raw(self, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def handle_any(self, method):
         n = int(self.headers.get('Content-Length') or 0)
         body = json.loads(self.rfile.read(n) or b'null') if n else None
         path = self.path
         CF['calls'].append((method, path))
+        if path == '/cdn-cgi/access/certs':
+            return self.raw(CF['jwks'])
         if self.headers.get('Authorization') != 'Bearer ' + TOKEN:
             return self.reply(None, 403)
         if method == 'GET' and path.startswith('/zones?'):
@@ -83,6 +99,28 @@ class FakeCF(http.server.BaseHTTPRequestHandler):
             if not sub and method == 'DELETE':
                 del CF['tunnels'][tid]
                 return self.reply({'id': tid})
+        m = re.match(r'^/accounts/%s/access/(organizations|identity_providers|policies|apps)(?:/([\w-]+))?$' % ACC, path)
+        if m:
+            kind, oid = m.groups()
+            if kind == 'organizations':
+                return self.reply({'auth_domain': TEAM})
+            if kind == 'identity_providers':
+                return self.reply([{'id': 'idp1', 'type': 'onetimepin', 'name': 'One-time PIN'}])
+            store = CF[kind]
+            if method == 'POST' and not oid:
+                o = dict(body, id='%s-%d' % (kind, len(store) + 1))
+                if kind == 'apps':
+                    o['aud'] = 'aud-' + o['id']
+                store[o['id']] = o
+                return self.reply(o)
+            if oid not in store:
+                return self.reply(None, 404)
+            if method == 'PUT':
+                store[oid] = dict(body, id=oid, **({'aud': store[oid]['aud']} if kind == 'apps' else {}))
+                return self.reply(store[oid])
+            if method == 'DELETE':
+                del store[oid]
+                return self.reply({'id': oid})
         m = re.match(r'^/zones/%s/dns_records(?:/([\w-]+))?(?:\?name=(.*))?$' % ZONE, path)
         if m:
             rid, name = m.groups()
@@ -113,6 +151,30 @@ class FakeCF(http.server.BaseHTTPRequestHandler):
         self.handle_any('DELETE')
 
 
+def b64(b):
+    return base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+
+
+class Signer:
+    """Ключ RSA від openssl, як у Cloudflare Access: публічна частина — у /cdn-cgi/access/certs."""
+    def __init__(self, d):
+        self.key = os.path.join(d, 'k.pem')
+        subprocess.run(['openssl', 'genrsa', '-out', self.key, '2048'], check=True, capture_output=True)
+        txt = subprocess.run(['openssl', 'rsa', '-in', self.key, '-noout', '-modulus'], check=True,
+                             capture_output=True, text=True).stdout
+        n = int(txt.strip().split('=')[1], 16)
+        CF['jwks'] = {'keys': [{'kid': 'k1', 'kty': 'RSA', 'alg': 'RS256', 'e': b64((65537).to_bytes(3, 'big')),
+                                'n': b64(n.to_bytes((n.bit_length() + 7) // 8, 'big'))}]}
+
+    def jwt(self, email, aud, iss, exp=None, kid='k1'):
+        h = b64(json.dumps({'alg': 'RS256', 'kid': kid, 'typ': 'JWT'}).encode())
+        p = b64(json.dumps({'aud': [aud], 'email': email, 'iss': iss, 'exp': exp or time.time() + 600,
+                            'iat': time.time(), 'sub': 'x'}).encode())
+        sig = subprocess.run(['openssl', 'dgst', '-sha256', '-sign', self.key], input=(h + '.' + p).encode(),
+                             check=True, capture_output=True).stdout
+        return h + '.' + p + '.' + b64(sig)
+
+
 def req(url, body=None, headers=None, method=None):
     data = json.dumps(body).encode() if body is not None else None
     r = urllib.request.Request(url, data=data, method=method or ('POST' if data else 'GET'),
@@ -135,8 +197,10 @@ def main():
     cf = http.server.ThreadingHTTPServer(('127.0.0.1', cf_port), FakeCF)
     threading.Thread(target=cf.serve_forever, daemon=True).start()
     data = tempfile.mkdtemp(prefix='hata-domain-')
+    team_url = 'http://127.0.0.1:%d' % cf_port
+    signer = Signer(data)
     env = dict(os.environ, HATA_DEMO='1', HATA_PORT=str(port), HATA_PUBLIC_PORT=str(pub), HATA_DATA=data,
-               HATA_CF_API='http://127.0.0.1:%d' % cf_port)
+               HATA_CF_API='http://127.0.0.1:%d' % cf_port, HATA_CF_TEAM_URL=team_url)
     proc = subprocess.Popen([sys.executable, os.path.join(ROOT, 'core', 'hata.py')], env=env)
     try:
         base, door = 'http://127.0.0.1:%d' % port, 'http://127.0.0.1:%d' % pub
@@ -201,8 +265,80 @@ def main():
         code, r = req(base + '/api/ping', headers={'Cf-Connecting-IP': '203.0.113.5'})
         check(code == 200, 'панель: /api/ping через Cloudflare лишається')
 
+        # ── панель з інтернету за Cloudflare Access ──
+        me = 'Me@Example.org'
+        code, r = req(base + '/api/domain', {'op': 'panel_on', 'emails': ['not-an-email']})
+        check(r.get('ok') is False and 'адресу' in r.get('error', ''), 'панель: неправильна пошта — зрозуміла помилка')
+        code, r = req(base + '/api/domain', {'op': 'panel_on', 'emails': [me]})
+        check(r.get('ok') and r['panel']['host'] == 'hata.example.com' and r['panel']['emails'] == ['me@example.org'],
+              'панель: відкрито hata.example.com для me@example.org')
+        pol = list(CF['policies'].values())
+        app = list(CF['apps'].values())
+        check(len(pol) == 1 and pol[0]['decision'] == 'allow' and pol[0]['include'] == [{'email': {'email': 'me@example.org'}}],
+              'Access: політика «дозволити» лише запрошеній адресі')
+        check(len(app) == 1 and app[0]['domain'] == 'hata.example.com' and app[0]['type'] == 'self_hosted'
+              and app[0]['policies'] == [{'id': pol[0]['id'], 'precedence': 1}], 'Access: застосунок на hata.example.com з цією політикою')
+        aud = app[0]['aud']
+        ing = CF['config']['tun-1']['config']['ingress']
+        check(len(ing) == 3 and ing[1]['hostname'] == 'hata.example.com' and ing[1]['service'] == 'http://127.0.0.1:%d' % port
+              and ing[1]['originRequest']['access'] == {'required': True, 'teamName': 'hata', 'audTag': [aud]}
+              and ing[0]['hostname'] == 'api.example.com', 'тунель: hata.example.com → панель, і cloudflared теж вимагає Access')
+        check(sorted(x['name'] for x in CF['dns'].values()) == ['api.example.com', 'hata.example.com'], 'DNS: CNAME для hata.example.com')
+        code, r = req(base + '/api/status')
+        check(r.get('domain', {}).get('panel') == 'hata.example.com', 'огляд показує панель з інтернету')
+
+        cfh = {'Cf-Ray': 'abc', 'Cf-Connecting-IP': '203.0.113.5'}
+        ok_jwt = signer.jwt('me@example.org', aud, team_url)
+        code, _ = req(base + '/api/state', headers=cfh)
+        check(code == 403, 'панель через Cloudflare без токена Access → 403')
+        code, r = req(base + '/api/state', headers=dict(cfh, **{'Cf-Access-Jwt-Assertion': ok_jwt}))
+        check(code == 200 and 'setup' in r, 'панель через Cloudflare з дійсним токеном запрошеного → пускає')
+        code, _ = req(base + '/api/state', headers=dict(cfh, Cookie='CF_Authorization=' + ok_jwt))
+        check(code == 200, 'токен Access у кукі CF_Authorization теж працює')
+        bad = {
+            'чужа адреса': signer.jwt('stranger@example.org', aud, team_url),
+            'чужий застосунок (aud)': signer.jwt('me@example.org', 'aud-other', team_url),
+            'чужа команда (iss)': signer.jwt('me@example.org', aud, 'https://evil.cloudflareaccess.com'),
+            'прострочений': signer.jwt('me@example.org', aud, team_url, exp=time.time() - 3600),
+            'невідомий ключ': signer.jwt('me@example.org', aud, team_url, kid='k9'),
+            'підроблений підпис': ok_jwt[:-6] + ('AAAAAA' if not ok_jwt.endswith('AAAAAA') else 'BBBBBB'),
+            'підмінені дані': ok_jwt.split('.')[0] + '.' + b64(json.dumps({'aud': [aud], 'email': 'me@example.org',
+                              'iss': team_url, 'exp': time.time() + 9999}).encode()) + '.' + ok_jwt.split('.')[2],
+            'alg none': b64(b'{"alg":"none","kid":"k1"}') + '.' + ok_jwt.split('.')[1] + '.',
+        }
+        for name, j in bad.items():
+            code, _ = req(base + '/api/state', headers=dict(cfh, **{'Cf-Access-Jwt-Assertion': j}))
+            check(code == 403, 'токен Access «%s» → 403' % name)
+        code, _ = req(door + '/api/state', headers={'Cf-Access-Jwt-Assertion': ok_jwt})
+        check(code == 404, 'публічні двері й з токеном Access панель не віддають')
+
+        code, r = req(base + '/api/domain', {'op': 'panel_emails', 'emails': ['me@example.org', 'friend@example.org']})
+        pol = list(CF['policies'].values())[0]
+        check(r.get('ok') and len(pol['include']) == 2, 'запрошено friend@example.org — політика оновилась')
+        code, _ = req(base + '/api/state', headers=dict(cfh, **{'Cf-Access-Jwt-Assertion': signer.jwt('friend@example.org', aud, team_url)}))
+        check(code == 200, 'запрошений друг заходить')
+        code, r = req(base + '/api/domain', {'op': 'panel_emails', 'emails': ['me@example.org']})
+        code, _ = req(base + '/api/state', headers=dict(cfh, **{'Cf-Access-Jwt-Assertion': signer.jwt('friend@example.org', aud, team_url)}))
+        check(code == 403, 'прибраний з запрошених — одразу 403, навіть з ще дійсним токеном')
+        code, r = req(base + '/api/domain', {'op': 'panel_emails', 'emails': []})
+        check(r.get('ok') is False, 'останню адресу прибрати не можна')
+
+        code, r = req(base + '/api/domain', {'op': 'connect', 'token': TOKEN, 'sub': 'api'})
+        ing = CF['config']['tun-1']['config']['ingress']
+        check(r.get('ok') and r.get('panel') and len(ing) == 3, 'повторне «Підключити» не губить панель з інтернету')
+
+        code, r = req(base + '/api/domain', {'op': 'panel_off'})
+        ing = CF['config']['tun-1']['config']['ingress']
+        check(r.get('ok') and r.get('panel') is None and not CF['apps'] and not CF['policies'] and len(ing) == 2
+              and [x['name'] for x in CF['dns'].values()] == ['api.example.com'], 'закрито: застосунок, політика, DNS і правило тунелю прибрано')
+        code, _ = req(base + '/api/state', headers=dict(cfh, **{'Cf-Access-Jwt-Assertion': ok_jwt}))
+        check(code == 403, 'після закриття старий токен Access не діє')
+
+        code, r = req(base + '/api/domain', {'op': 'panel_on', 'emails': [me]})
+        check(r.get('ok') and len(CF['apps']) == 1, 'панель знову відкрито (для перевірки від’єднання)')
         code, r = req(base + '/api/domain', {'op': 'disconnect'})
-        check(r.get('ok') and not CF['tunnels'] and not CF['dns'], 'від’єднано: тунель і DNS-запис прибрано')
+        check(r.get('ok') and not CF['tunnels'] and not CF['dns'] and not CF['apps'] and not CF['policies'],
+              'від’єднано: тунель, DNS-записи, застосунок і політика Access прибрано')
         code, r = req(base + '/api/domain')
         check(r.get('configured') is False and not r.get('local', {}).get('active'), 'після від’єднання — не налаштовано')
         code, r = req(base + '/api/organism/key')

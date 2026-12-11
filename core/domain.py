@@ -4,16 +4,25 @@
 тунель «hata» (керується з Cloudflare), правило «<ім'я>.<домен> → публічні двері Хати»
 і DNS-запис CNAME на тунель. Сам cloudflared ставить і запускає gazda (потрібен root).
 
-Безпека: тунель веде НЕ на панель, а на «публічні двері» — окремий порт Хати лише на 127.0.0.1,
+Безпека: api.<домен> веде НЕ на панель, а на «публічні двері» — окремий порт Хати лише на 127.0.0.1,
 який уміє тільки те, що в PUBLIC нижче (прийом даних від апок за їхніми ключами й /api/ping).
-Панель і VidBox через тунель недоступні — так записано в принципах Хати.
+
+Панель з інтернету (необов'язково, кнопкою): hata.<домен> → порт панелі, а перед ним Cloudflare Access
+(вхід кодом на пошту лише для запрошених адрес). Панель сама перевіряє підписаний Access токен (JWT, RS256)
+кожного запиту з Cloudflare — без нього 403, навіть якщо Access колись вимкнуть чи зламають налаштування.
+VidBox через Cloudflare не відкривається ніколи (відео заборонене правилами Cloudflare).
 
 Лише стандартна бібліотека Python. Адресу API можна підмінити (HATA_CF_API) — так CI перевіряє
 модуль на імітації Cloudflare.
 """
+import base64
+import hashlib
+import hmac
 import json
 import os
 import re
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -27,6 +36,11 @@ SUB_RE = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$')
 TOKEN_RE = re.compile(r'^[A-Za-z0-9_\-]{20,200}$')
 PERMS = ('Account → Cloudflare Tunnel (або «Cloudflare One Connectors») → Edit; '
          'Zone → DNS → Edit; Zone → Zone → Read — для свого домену')
+PANEL_PERMS = ('Account → Access: Apps and Policies → Edit і Account → Access: Organizations, Identity Providers, '
+               'and Groups → Read (додай їх у той самий токен — вставляти його заново не треба)')
+EMAIL_RE = re.compile(r'^[^@\s<>"\',;]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$')
+PANEL_PORT = int(os.environ.get('HATA_PORT', '80'))
+TEAM_URL = os.environ.get('HATA_CF_TEAM_URL', '')      # лише для CI: адреса імітації замість https://<команда>
 
 
 class Bad(Exception):
@@ -83,7 +97,7 @@ def _dns(token, zone_id, host, tunnel_id):
     return api(token, 'POST', '/zones/%s/dns_records' % zone_id, rec)['id']
 
 
-def connect(token, sub='api', zone=''):
+def connect(token, sub='api', zone='', prev=None):
     """Налаштовує все в Cloudflare. Повертає (конфіг для hata.json, токен тунелю для gazda)."""
     token, sub, zone = (token or '').strip(), (sub or 'api').strip().lower(), (zone or '').strip().lower()
     if not TOKEN_RE.match(token):
@@ -100,16 +114,31 @@ def connect(token, sub='api', zone=''):
     z = zs[0]
     host = '%s.%s' % (sub, z['name'])
     tid = _tunnel(token, z['account'])
-    api(token, 'PUT', '/accounts/%s/cfd_tunnel/%s/configurations' % (z['account'], tid), {'config': {'ingress': [
-        {'hostname': host, 'service': 'http://127.0.0.1:%d' % PUBLIC_PORT},
-        {'service': 'http_status:404'}]}})
+    old = prev if (prev or {}).get('tunnel') == tid else {}
     rec = _dns(token, z['id'], host, tid)
     run_token = api(token, 'GET', '/accounts/%s/cfd_tunnel/%s/token' % (z['account'], tid))
     if not isinstance(run_token, str) or not run_token:
         raise Bad('Cloudflare не віддав токен тунелю')
     cfg = {'token': token, 'zone': z['name'], 'zone_id': z['id'], 'account': z['account'],
            'sub': sub, 'host': host, 'tunnel': tid, 'record': rec}
+    if old.get('panel'):
+        cfg['panel'] = old['panel']
+    ingress(cfg)
     return cfg, run_token
+
+
+def ingress(cfg):
+    """Правила тунелю: api.<домен> → публічні двері; hata.<домен> → панель (лише коли її відкрито за Access);
+    усе інше — 404. Відео (VidBox) сюди не потрапляє ніколи."""
+    rules = [{'hostname': cfg['host'], 'service': 'http://127.0.0.1:%d' % PUBLIC_PORT}]
+    p = cfg.get('panel') or {}
+    if p.get('host') and p.get('aud'):
+        rules.append({'hostname': p['host'], 'service': 'http://127.0.0.1:%d' % PANEL_PORT,
+                      'originRequest': {'access': {'required': True, 'teamName': p['team'].split('.')[0],
+                                                   'audTag': [p['aud']]}}})
+    rules.append({'service': 'http_status:404'})
+    api(cfg['token'], 'PUT', '/accounts/%s/cfd_tunnel/%s/configurations' % (cfg['account'], cfg['tunnel']),
+        {'config': {'ingress': rules}})
 
 
 def remote(cfg):
@@ -129,16 +158,177 @@ def reachable(host, timeout=8):
 
 
 def disconnect(cfg):
-    """Прибирає DNS-запис і тунель у Cloudflare. Помилки не зупиняють (наприклад, токен уже відкликано)."""
-    errs = []
-    for method, path in (('DELETE', '/zones/%s/dns_records/%s' % (cfg.get('zone_id'), cfg.get('record'))),
+    """Прибирає в Cloudflare усе наше: панель за Access (якщо була), DNS-записи й тунель.
+    Помилки не зупиняють (наприклад, токен уже відкликано)."""
+    errs, p = [], cfg.get('panel') or {}
+    steps = [('DELETE', '/zones/%s/dns_records/%s' % (cfg.get('zone_id'), p['record']))] if p.get('record') else []
+    steps += [('DELETE', '/accounts/%s/access/apps/%s' % (cfg.get('account'), p['app']))] if p.get('app') else []
+    steps += [('DELETE', '/accounts/%s/access/policies/%s' % (cfg.get('account'), p['policy']))] if p.get('policy') else []
+    for method, path in steps + [('DELETE', '/zones/%s/dns_records/%s' % (cfg.get('zone_id'), cfg.get('record'))),
                          ('DELETE', '/accounts/%s/cfd_tunnel/%s/connections' % (cfg.get('account'), cfg.get('tunnel'))),
-                         ('DELETE', '/accounts/%s/cfd_tunnel/%s' % (cfg.get('account'), cfg.get('tunnel')))):
+                         ('DELETE', '/accounts/%s/cfd_tunnel/%s' % (cfg.get('account'), cfg.get('tunnel')))]:
         try:
             api(cfg.get('token', ''), method, path)
         except Bad as e:
             errs.append(str(e))
     return errs
+
+
+# ───────────────────────── панель з інтернету (Cloudflare Access) ─────────────────────────
+
+def clean_emails(emails):
+    out = []
+    for e in emails or []:
+        e = str(e).strip().lower()
+        if not EMAIL_RE.match(e):
+            raise Bad('«%s» не схоже на адресу пошти' % e[:80])
+        if e not in out:
+            out.append(e)
+    if not out:
+        raise Bad('Потрібна хоча б одна адреса — інакше в панель з інтернету не зайде ніхто')
+    if len(out) > 50:
+        raise Bad('Не більше 50 адрес')
+    return out
+
+
+def _policy_body(emails):
+    return {'name': 'Хата: запрошені', 'decision': 'allow', 'session_duration': '720h',
+            'include': [{'email': {'email': e}} for e in emails]}
+
+
+def _access_api(cfg, method, path, body=None):
+    try:
+        return api(cfg['token'], method, '/accounts/%s/access/%s' % (cfg['account'], path), body)
+    except Bad as e:
+        if 'не дозволяє' in str(e):
+            raise Bad('Для панелі з інтернету токену бракує дозволів: %s.' % PANEL_PERMS)
+        raise
+
+
+def panel_on(cfg, emails, sub='hata'):
+    """Відкриває панель на <sub>.<домен> за Cloudflare Access. Повертає cfg['panel']."""
+    emails = clean_emails(emails)
+    sub = (sub or 'hata').strip().lower()
+    if not SUB_RE.match(sub) or sub == cfg.get('sub'):
+        raise Bad('Ім’я для панелі — латиниця, цифри й дефіс, і не те саме, що для апок (%s)' % cfg.get('sub'))
+    try:
+        org = _access_api(cfg, 'GET', 'organizations') or {}
+    except Bad as e:
+        if 'бракує' in str(e):
+            raise
+        raise Bad('Схоже, Zero Trust ще не ввімкнено. Відкрий dash.cloudflare.com → Zero Trust, обери назву команди '
+                  'й план Free, потім повтори. (%s)' % e)
+    team = (org.get('auth_domain') or '').strip().lower()
+    if not team:
+        raise Bad('Zero Trust ще не ввімкнено: dash.cloudflare.com → Zero Trust → назва команди → план Free, потім повтори.')
+    idps = _access_api(cfg, 'GET', 'identity_providers') or []
+    if not any(i.get('type') == 'onetimepin' for i in idps):
+        raise Bad('У Zero Trust немає входу кодом на пошту. Увімкни: Zero Trust → Settings → Authentication → '
+                  'Login methods → Add new → One-time PIN, потім повтори.')
+    host = '%s.%s' % (sub, cfg['zone'])
+    old = cfg.get('panel') or {}
+    pid = old.get('policy')
+    if pid:
+        _access_api(cfg, 'PUT', 'policies/' + pid, _policy_body(emails))
+    else:
+        pid = _access_api(cfg, 'POST', 'policies', _policy_body(emails))['id']
+    app_body = {'name': 'Хата — панель', 'domain': host, 'type': 'self_hosted', 'session_duration': '720h',
+                'app_launcher_visible': False, 'auto_redirect_to_identity': True,
+                'policies': [{'id': pid, 'precedence': 1}]}
+    app = _access_api(cfg, 'PUT', 'apps/' + old['app'], app_body) if old.get('app') else \
+        _access_api(cfg, 'POST', 'apps', app_body)
+    panel = {'host': host, 'sub': sub, 'app': app['id'], 'aud': app['aud'], 'policy': pid, 'team': team, 'emails': emails}
+    cfg['panel'] = panel
+    panel['record'] = _dns(cfg['token'], cfg['zone_id'], host, cfg['tunnel'])
+    ingress(cfg)
+    return panel
+
+
+def panel_emails(cfg, emails):
+    """Новий список запрошених (діє одразу: Access перевіряє політику при кожному вході)."""
+    emails = clean_emails(emails)
+    _access_api(cfg, 'PUT', 'policies/' + cfg['panel']['policy'], _policy_body(emails))
+    cfg['panel']['emails'] = emails
+    return cfg['panel']
+
+
+def panel_off(cfg):
+    """Прибирає панель з інтернету: правило тунелю, DNS-запис, застосунок і політику Access."""
+    p, errs = cfg.pop('panel', None) or {}, []
+    for step in (lambda: ingress(cfg),
+                 lambda: p.get('record') and api(cfg['token'], 'DELETE', '/zones/%s/dns_records/%s' % (cfg['zone_id'], p['record'])),
+                 lambda: p.get('app') and _access_api(cfg, 'DELETE', 'apps/' + p['app']),
+                 lambda: p.get('policy') and _access_api(cfg, 'DELETE', 'policies/' + p['policy'])):
+        try:
+            step()
+        except Bad as e:
+            errs.append(str(e))
+    return errs
+
+
+# Перевірка токена Access (JWT RS256) без сторонніх бібліотек: ключі команди беремо з
+# https://<команда>/cdn-cgi/access/certs (кеш на годину), підпис — RSA PKCS#1 v1.5 з SHA-256.
+_CERTS = {'team': '', 'at': 0, 'keys': {}}
+_CLOCK = threading.Lock()
+_SHA256_PREFIX = bytes.fromhex('3031300d060960864801650304020105000420')
+
+
+def _b64(s):
+    return base64.urlsafe_b64decode(s + '=' * (-len(s) % 4))
+
+
+def _certs(team, force=False):
+    with _CLOCK:
+        if not force and _CERTS['team'] == team and time.time() - _CERTS['at'] < 3600:
+            return _CERTS['keys']
+        url = (TEAM_URL or 'https://' + team) + '/cdn-cgi/access/certs'
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'Hata'}), timeout=10) as r:
+                j = json.loads(r.read())
+        except (OSError, ValueError):
+            return _CERTS['keys'] if _CERTS['team'] == team else {}
+        keys = {}
+        for k in j.get('keys') or []:
+            if k.get('kty') == 'RSA' and k.get('kid'):
+                keys[k['kid']] = (int.from_bytes(_b64(k['n']), 'big'), int.from_bytes(_b64(k['e']), 'big'))
+        _CERTS.update(team=team, at=time.time(), keys=keys)
+        return keys
+
+
+def _rsa_ok(n, e, msg, sig):
+    k = (n.bit_length() + 7) // 8
+    if len(sig) != k:
+        return False
+    em = pow(int.from_bytes(sig, 'big'), e, n).to_bytes(k, 'big')
+    t = _SHA256_PREFIX + hashlib.sha256(msg).digest()
+    want = b'\x00\x01' + b'\xff' * (k - len(t) - 3) + b'\x00' + t
+    return hmac.compare_digest(em, want)
+
+
+def access_user(jwt, panel):
+    """Адреса пошти з дійсного токена Access для нашої панелі, або '' (тоді запит не пускаємо)."""
+    if not jwt or not panel or not panel.get('aud') or jwt.count('.') != 2 or len(jwt) > 8192:
+        return ''
+    try:
+        h64, p64, s64 = jwt.split('.')
+        head, claims, sig = json.loads(_b64(h64)), json.loads(_b64(p64)), _b64(s64)
+    except (ValueError, TypeError):
+        return ''
+    if head.get('alg') != 'RS256':
+        return ''
+    team = panel['team']
+    key = _certs(team).get(head.get('kid')) or _certs(team, force=True).get(head.get('kid'))
+    if not key or not _rsa_ok(key[0], key[1], (h64 + '.' + p64).encode(), sig):
+        return ''
+    aud = claims.get('aud')
+    aud = aud if isinstance(aud, list) else [aud]
+    now = time.time()
+    if panel['aud'] not in aud or not isinstance(claims.get('exp'), (int, float)) or claims['exp'] < now - 30:
+        return ''
+    if claims.get('iss') != (TEAM_URL or 'https://' + team) or claims.get('nbf', 0) > now + 30:
+        return ''
+    email = str(claims.get('email') or '').lower()
+    return email if email in (panel.get('emails') or []) else ''
 
 
 def is_public(method, path):

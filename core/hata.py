@@ -759,6 +759,8 @@ def domain_status():
     d = CONF.get('domain') or {}
     st = {'configured': bool(d.get('tunnel')), 'host': d.get('host', ''), 'zone': d.get('zone', ''), 'sub': d.get('sub', 'api'),
           'public': sorted(p for _, p in domain.PUBLIC), 'local': gazda({'do': 'tunnel', 'op': 'status'}, 20)}
+    pn = d.get('panel') or {}
+    st['panel'] = {'host': pn['host'], 'emails': pn.get('emails', []), 'team': pn.get('team', '')} if pn.get('aud') else None
     if st['configured']:
         try:
             st['remote'] = domain.remote(d)
@@ -770,7 +772,8 @@ def domain_status():
 
 def domain_connect(d):
     try:
-        cfg, run_token = domain.connect(d.get('token') or (CONF.get('domain') or {}).get('token', ''), d.get('sub'), d.get('zone'))
+        prev = CONF.get('domain') or {}
+        cfg, run_token = domain.connect(d.get('token') or prev.get('token', ''), d.get('sub'), d.get('zone'), prev)
     except domain.Bad as e:
         return {'ok': False, 'error': str(e)}
     with LOCK:
@@ -790,6 +793,32 @@ def domain_disconnect():
         save(CONF)
     warn = ([r['error']] if r.get('ok') is False else []) + errs
     return {'ok': True, 'warn': ' '.join(warn)[:500]}
+
+
+def domain_panel(d):
+    """Панель з інтернету за Cloudflare Access: увімкнути, змінити список запрошених, вимкнути."""
+    cfg = dict(CONF.get('domain') or {})
+    if not cfg.get('tunnel'):
+        return {'ok': False, 'error': 'Спершу підключи домен'}
+    op = d.get('op')
+    emails = d.get('emails') if isinstance(d.get('emails'), list) else []
+    try:
+        if op == 'panel_on':
+            domain.panel_on(cfg, emails, d.get('sub') or 'hata')
+            warn = ''
+        elif op == 'panel_emails':
+            if not cfg.get('panel'):
+                return {'ok': False, 'error': 'Панель з інтернету не відкрито'}
+            domain.panel_emails(cfg, emails)
+            warn = ''
+        else:
+            warn = ' '.join(domain.panel_off(cfg))[:500]
+    except domain.Bad as e:
+        return {'ok': False, 'error': str(e)}
+    with LOCK:
+        CONF['domain'] = cfg
+        save(CONF)
+    return dict(ok=True, warn=warn, **domain_status())
 
 
 def public_url():
@@ -835,8 +864,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         тунель на панель. Тоді пускаємо лише те, що вміють публічні двері, і нічого з панелі."""
         return bool(self.headers.get('Cf-Connecting-IP') or self.headers.get('Cf-Ray'))
 
+    def access_ok(self):
+        """Запит через Cloudflare на панель пускаємо лише з дійсним токеном Access запрошеного (перевіряємо підпис самі)."""
+        jwt = self.headers.get('Cf-Access-Jwt-Assertion') or ''
+        if not jwt:
+            c = http.cookies.SimpleCookie(self.headers.get('Cookie', ''))
+            jwt = c['CF_Authorization'].value if 'CF_Authorization' in c else ''
+        return bool(domain.access_user(jwt, (CONF.get('domain') or {}).get('panel')))
+
     def refuse_public(self, method):
-        if self.from_cloudflare() and not domain.is_public(method, urllib.parse.urlparse(self.path).path):
+        if self.from_cloudflare() and not domain.is_public(method, urllib.parse.urlparse(self.path).path) \
+                and not self.access_ok():
             if method in ('POST', 'PUT'):
                 n = int(self.headers.get('Content-Length') or 0)
                 if 0 < n <= 1 << 20:
@@ -900,7 +938,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             st['vidbox'] = {'port': VB_PORT}
             st['ips'] = lan_ips()
             st['tailscale'] = gazda({'do': 'tailscale', 'op': 'status'}, 30)
-            st['domain'] = {'host': (CONF.get('domain') or {}).get('host', '')}
+            dd = CONF.get('domain') or {}
+            st['domain'] = {'host': dd.get('host', ''), 'panel': (dd.get('panel') or {}).get('host', '')}
             return self.json(st)
         if p == '/api/disks':
             return self.json(gazda({'do': 'disks'}, 60))
@@ -1160,6 +1199,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.json(domain_connect(d))
             if op == 'disconnect':
                 return self.json(domain_disconnect())
+            if op in ('panel_on', 'panel_emails', 'panel_off'):
+                return self.json(domain_panel(d))
             return self.json({'ok': False, 'error': 'Невідома дія'}, 400)
         if p == '/api/battery':
             return self.json(gazda({'do': 'battery_limit', 'value': d.get('value')}, 30))
