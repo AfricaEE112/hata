@@ -71,7 +71,7 @@ class FakeCF(http.server.BaseHTTPRequestHandler):
         CF['calls'].append((method, path))
         if path == '/cdn-cgi/access/certs':
             return self.raw(CF['jwks'])
-        if (CF.get('deny_policies') and '/access/policies' in path) or self.headers.get('Authorization') != 'Bearer ' + TOKEN:
+        if (CF.get('deny_policies') and '/access/policies' in path) or (CF.get('deny_apps') and method == 'POST' and path.endswith('/access/apps')) or self.headers.get('Authorization') != 'Bearer ' + TOKEN:
             return self.reply(None, 403)
         if method == 'GET' and path.startswith('/zones?'):
             return self.reply([{'id': ZONE, 'name': 'example.com', 'account': {'id': ACC}}])
@@ -107,6 +107,11 @@ class FakeCF(http.server.BaseHTTPRequestHandler):
             if kind == 'identity_providers':
                 return self.reply([{'id': 'idp1', 'type': 'onetimepin', 'name': 'One-time PIN'}])
             store = CF[kind]
+            if method == 'GET' and not oid:
+                return self.reply(list(store.values()))
+            if kind == 'apps' and method in ('POST', 'PUT') and body.get('auto_redirect_to_identity') \
+                    and len(body.get('allowed_idps') or []) != 1:
+                return self.reply(None, 400)
             if method == 'POST' and not oid:
                 o = dict(body, id='%s-%d' % (kind, len(store) + 1))
                 if kind == 'apps':
@@ -271,6 +276,10 @@ def main():
         check(r.get('ok') is False and 'політику Access' in r.get('error', '') and 'fake error' in r.get('error', ''),
               'панель: бракує дозволу — помилка каже, який крок і що відповів Cloudflare')
         CF['deny_policies'] = False
+        CF['deny_apps'] = True
+        code, r = req(base + '/api/domain', {'op': 'panel_on', 'emails': ['me@example.org']})
+        check(r.get('ok') is False and len(CF['policies']) == 1, 'збій на застосунку лишає політику…')
+        CF['deny_apps'] = False
         me = 'Me@Example.org'
         code, r = req(base + '/api/domain', {'op': 'panel_on', 'emails': ['not-an-email']})
         check(r.get('ok') is False and 'адресу' in r.get('error', ''), 'панель: неправильна пошта — зрозуміла помилка')
@@ -283,6 +292,8 @@ def main():
               'Access: політика «дозволити» лише запрошеній адресі')
         check(len(app) == 1 and app[0]['domain'] == 'hata.example.com' and app[0]['type'] == 'self_hosted'
               and app[0]['policies'] == [{'id': pol[0]['id'], 'precedence': 1}], 'Access: застосунок на hata.example.com з цією політикою')
+        check(app[0].get('allowed_idps') == ['idp1'] and app[0].get('auto_redirect_to_identity') is True,
+              'Access: вхід одразу кодом на пошту (allowed_idps = One-time PIN)')
         aud = app[0]['aud']
         ing = CF['config']['tun-1']['config']['ingress']
         check(len(ing) == 3 and ing[1]['hostname'] == 'hata.example.com' and ing[1]['service'] == 'http://127.0.0.1:%d' % port

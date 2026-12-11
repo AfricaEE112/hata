@@ -238,16 +238,25 @@ def panel_on(cfg, emails, sub='hata'):
     if idps is not None and not any(i.get('type') == 'onetimepin' for i in idps):
         raise Bad('У Zero Trust немає входу кодом на пошту. Увімкни: Zero Trust → Settings → Authentication → '
                   'Login methods → Add new → One-time PIN, потім повтори.')
+    otp = [i['id'] for i in (idps or []) if i.get('type') == 'onetimepin' and i.get('id')]
     host = '%s.%s' % (sub, cfg['zone'])
-    old = cfg.get('panel') or {}
+    old = dict(cfg.get('panel') or {})
+    # Попередня невдала спроба могла лишити політику чи застосунок — підхоплюємо їх, а не створюємо дублікати.
+    if not old.get('policy'):
+        old['policy'] = next((x['id'] for x in (_access_api(cfg, 'GET', 'policies') or [])
+                              if x.get('name') == 'Хата: запрошені'), None)
+    if not old.get('app'):
+        old['app'] = next((x['id'] for x in (_access_api(cfg, 'GET', 'apps') or [])
+                           if x.get('domain') == host), None)
     pid = old.get('policy')
     if pid:
         _access_api(cfg, 'PUT', 'policies/' + pid, _policy_body(emails))
     else:
         pid = _access_api(cfg, 'POST', 'policies', _policy_body(emails))['id']
     app_body = {'name': 'Хата — панель', 'domain': host, 'type': 'self_hosted', 'session_duration': '720h',
-                'app_launcher_visible': False, 'auto_redirect_to_identity': True,
-                'policies': [{'id': pid, 'precedence': 1}]}
+                'app_launcher_visible': False, 'policies': [{'id': pid, 'precedence': 1}]}
+    if otp:             # одразу на вхід кодом, без зайвого екрана вибору (Cloudflare вимагає рівно один спосіб входу)
+        app_body.update(allowed_idps=otp[:1], auto_redirect_to_identity=True)
     app = _access_api(cfg, 'PUT', 'apps/' + old['app'], app_body) if old.get('app') else \
         _access_api(cfg, 'POST', 'apps', app_body)
     panel = {'host': host, 'sub': sub, 'app': app['id'], 'aud': app['aud'], 'policy': pid, 'team': team, 'emails': emails}
