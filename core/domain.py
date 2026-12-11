@@ -61,7 +61,9 @@ def api(token, method, path, body=None, timeout=25):
             j = {}
         msg = '; '.join(str(x.get('message', x)) for x in (j.get('errors') or []))[:300]
         if e.code in (401, 403):
-            raise Bad('Cloudflare не дозволяє цю дію з цим токеном (%s). Потрібні дозволи: %s.' % (msg or e.code, PERMS))
+            err = Bad('Cloudflare не дозволяє цю дію з цим токеном (%s). Потрібні дозволи: %s.' % (msg or e.code, PERMS))
+            err.cf = '%d %s' % (e.code, msg or '')
+            raise err
         raise Bad('Cloudflare відповів помилкою %d: %s' % (e.code, msg or 'без пояснення'))
     except (urllib.error.URLError, OSError) as e:
         raise Bad('Немає зв’язку з Cloudflare: %s. Перевір інтернет на сервері.' % getattr(e, 'reason', e))
@@ -196,12 +198,20 @@ def _policy_body(emails):
             'include': [{'email': {'email': e}} for e in emails]}
 
 
+STEP = {'organizations': 'прочитати налаштування Zero Trust (потрібен Access: Organizations, Identity Providers, and Groups → Read)',
+        'identity_providers': 'прочитати способи входу (Access: Organizations, Identity Providers, and Groups → Read)',
+        'policies': 'створити чи змінити політику Access (потрібен Access → Edit)',
+        'apps': 'створити чи змінити застосунок Access (потрібен Access → Edit)'}
+
+
 def _access_api(cfg, method, path, body=None):
     try:
         return api(cfg['token'], method, '/accounts/%s/access/%s' % (cfg['account'], path), body)
     except Bad as e:
         if 'не дозволяє' in str(e):
-            raise Bad('Для панелі з інтернету токену бракує дозволів: %s.' % PANEL_PERMS)
+            why = getattr(e, 'cf', '')
+            raise Bad('Cloudflare не дав %s. Відповідь Cloudflare: %s. Дозволи Access додаються в політику '
+                      '«Entire Account» токена, після змін — «Update token».' % (STEP.get(path.split('/')[0], path), why or '—'))
         raise
 
 
@@ -214,15 +224,18 @@ def panel_on(cfg, emails, sub='hata'):
     try:
         org = _access_api(cfg, 'GET', 'organizations') or {}
     except Bad as e:
-        if 'бракує' in str(e):
+        if 'не дав' in str(e):
             raise
         raise Bad('Схоже, Zero Trust ще не ввімкнено. Відкрий dash.cloudflare.com → Zero Trust, обери назву команди '
                   'й план Free, потім повтори. (%s)' % e)
     team = (org.get('auth_domain') or '').strip().lower()
     if not team:
         raise Bad('Zero Trust ще не ввімкнено: dash.cloudflare.com → Zero Trust → назва команди → план Free, потім повтори.')
-    idps = _access_api(cfg, 'GET', 'identity_providers') or []
-    if not any(i.get('type') == 'onetimepin' for i in idps):
+    try:
+        idps = _access_api(cfg, 'GET', 'identity_providers') or []
+    except Bad:
+        idps = None             # не можемо прочитати — не заважаємо: One-time PIN користувач міг додати сам
+    if idps is not None and not any(i.get('type') == 'onetimepin' for i in idps):
         raise Bad('У Zero Trust немає входу кодом на пошту. Увімкни: Zero Trust → Settings → Authentication → '
                   'Login methods → Add new → One-time PIN, потім повтори.')
     host = '%s.%s' % (sub, cfg['zone'])

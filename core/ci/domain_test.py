@@ -71,7 +71,7 @@ class FakeCF(http.server.BaseHTTPRequestHandler):
         CF['calls'].append((method, path))
         if path == '/cdn-cgi/access/certs':
             return self.raw(CF['jwks'])
-        if self.headers.get('Authorization') != 'Bearer ' + TOKEN:
+        if (CF.get('deny_policies') and '/access/policies' in path) or self.headers.get('Authorization') != 'Bearer ' + TOKEN:
             return self.reply(None, 403)
         if method == 'GET' and path.startswith('/zones?'):
             return self.reply([{'id': ZONE, 'name': 'example.com', 'account': {'id': ACC}}])
@@ -266,6 +266,11 @@ def main():
         check(code == 200, 'панель: /api/ping через Cloudflare лишається')
 
         # ── панель з інтернету за Cloudflare Access ──
+        CF['deny_policies'] = True
+        code, r = req(base + '/api/domain', {'op': 'panel_on', 'emails': ['me@example.org']})
+        check(r.get('ok') is False and 'політику Access' in r.get('error', '') and 'fake error' in r.get('error', ''),
+              'панель: бракує дозволу — помилка каже, який крок і що відповів Cloudflare')
+        CF['deny_policies'] = False
         me = 'Me@Example.org'
         code, r = req(base + '/api/domain', {'op': 'panel_on', 'emails': ['not-an-email']})
         check(r.get('ok') is False and 'адресу' in r.get('error', ''), 'панель: неправильна пошта — зрозуміла помилка')
