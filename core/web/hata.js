@@ -420,12 +420,13 @@ async function panel(soft) {
     <dl class="kv" style="margin-top:12px"><dt>ім'я</dt><dd>${esc(s.host)}.local</dd>
       <dt>tailscale</dt><dd>${ts.state === 'Running' ? `<span class="okdot"></span>${esc(ts.name)}` : ts.installed ? 'не підключено' : 'не встановлено'}</dd>
       ${ts.state === 'Running' ? `<dt>ззовні</dt><dd class="link">${ts.https ? `<a href="https://${esc(ts.name)}:8443/">vidbox</a> · <a href="https://${esc(ts.name)}/">панель</a>`
-        : `<a href="http://${esc(ts.name)}:8800/">vidbox</a> · <a href="http://${esc(ts.name)}/">панель</a>`}</dd>` : ''}</dl>
+        : `<a href="http://${esc(ts.name)}:8800/">vidbox</a> · <a href="http://${esc(ts.name)}/">панель</a>`}</dd>` : ''}
+      ${(s.domain || {}).host ? `<dt>домен</dt><dd><span class="okdot"></span>${esc(s.domain.host)} <small>для апок</small></dd>` : ''}</dl>
       ${ts.state === 'Running' && !ts.https ? `<p class="note" id="tsHttpsNote">Щоб поставити Хату й VidBox на головний екран як апки (телефон, Mac, Windows), потрібні HTTPS-адреси.</p>` : ''}
       ${ts.https ? `<p class="note">Апка: відкрий https-адресу → «Поділитися → На початковий екран» (iPhone), «Встановити» в меню (Android, Chrome, Edge) або «Файл → Додати в Dock» (Safari на Mac).</p>` : ''}
     <div class="gh"><span>трафік</span><b id="netNow">—</b></div><div class="graph net" id="netG" aria-hidden="true"></div>
     <p class="note" id="speedRes" aria-live="polite"></p>
-    <div class="acts"><button class="btn" id="speed">Перевірити швидкість</button><button class="btn" id="wifiBtn">Wi-Fi</button>${ts.state === 'Running' ? (ts.https ? '' : '<button class="btn" id="tsHttps">Увімкнути HTTPS</button>') : '<button class="btn" id="tsOn">Tailscale</button>'}</div>`;
+    <div class="acts"><button class="btn" id="speed">Перевірити швидкість</button><button class="btn" id="wifiBtn">Wi-Fi</button><button class="btn" id="domBtn">Домен</button>${ts.state === 'Running' ? (ts.https ? '' : '<button class="btn" id="tsHttps">Увімкнути HTTPS</button>') : '<button class="btn" id="tsOn">Tailscale</button>'}</div>`;
 
   const b = s.battery;
   const pwr = (b ? `<div class="gh" style="margin-top:0"><span>батарея · ${b.ac ? 'від мережі' : 'від батареї'}</span><b>${b.pct}%</b></div>${segs(b.pct, 20, 'tall')}` +
@@ -450,6 +451,7 @@ async function panel(soft) {
   for (const [id, html] of [['disks', dsk], ['svc', svc], ['pwr', pwr]]) $(`#${id} .wbody`).dataset.html = html;
   bindPanel();
   $('#wifiBtn').onclick = () => wifiPage();
+  $('#domBtn').onclick = () => domainPage();
   $('#ifaces').onclick = e => {           // рядки мережі перемальовуються — тож слухаємо на контейнері
     const b = e.target.closest('[data-pin],[data-unpin]');
     if (b) b.dataset.pin !== undefined ? pinForm(b.dataset.pin, b.dataset.ip) : unpin();
@@ -653,6 +655,69 @@ async function wifiPage(rescan = true) {
       const r = await api('/api/wifi', {op: 'connect', ssid: n.ssid, password: $('#wfPw') ? $('#wfPw').value : ''}, 700000);
       if (r.ok === false) { WF.formErr = r.error; render(); return; }
       WF.status = r; WF.sel = null; WF.formErr = ''; toast(`Підключено до «${n.ssid}»`); render();
+    };
+  }
+}
+
+// Сторінка «Домен»: свій домен на Cloudflare і тунель. Хата сама створює тунель і DNS-запис за API-токеном.
+// Тунель веде лише на «публічні двері» (прийом даних від апок), панель і VidBox — як і раніше, тільки вдома й через Tailscale.
+const DOM = {st: null, err: '', busy: false};
+async function domainPage() {
+  stopPanel(); fromPanel = true; wizTop();
+  DOM.st = null; DOM.err = ''; render();
+  DOM.st = await api('/api/domain', undefined, 60000); render();
+  function render() {
+    const st = DOM.st;
+    const STATUS = {healthy: ['ok', 'працює'], degraded: ['warn', 'частково (не всі з’єднання)'], down: ['bad', 'не на зв’язку'], inactive: ['bad', 'ще не підключався']};
+    let body;
+    if (!st) body = win('домен', '<p class="note" style="margin:0"><span class="spin"></span></p>', {c: 'vio'});
+    else if (st.ok === false && !st.local) body = win('домен', `<p class="err">${esc(st.error)}</p>`, {c: 'red'});
+    else if (!st.configured) body = win('підключити домен', `
+      <p style="margin-top:0">Хата сама створить у Cloudflare тунель і адресу <b>api.&lt;твій домен&gt;</b>. Через неї апки (спершу «Організм») надсилатимуть дані з будь-якої мережі, навіть без Tailscale. Білої IP і відкритих портів на роутері для цього не треба.</p>
+      <p class="note"><b>Як отримати токен:</b> dash.cloudflare.com → My Profile → API Tokens → Create Token → Create Custom Token. Дозволи:<br>
+        · Account → Cloudflare Tunnel (може називатися «Cloudflare One Connectors») → Edit<br>
+        · Zone → DNS → Edit<br>· Zone → Zone → Read<br>
+        Zone Resources: Include → Specific zone → твій домен. Створи токен і скопіюй його одразу: Cloudflare покаже його лише раз.</p>
+      <p class="note"><a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">Відкрити API Tokens у Cloudflare</a></p>
+      <form id="domF" style="display:grid;gap:10px">
+        <label class="field"><span aria-hidden="true">❯</span><input id="domTok" type="password" autocomplete="off" placeholder="API-токен Cloudflare" aria-label="API-токен Cloudflare"></label>
+        <label class="field"><span aria-hidden="true">❯</span><input id="domSub" value="${esc(st.sub || 'api')}" aria-label="Ім’я адреси (перед доменом)" autocapitalize="off" spellcheck="false"></label>
+        <p class="note" style="margin:0">Перше поле — токен, друге — ім’я перед доменом (типово <b>api</b>). Перше підключення ставить cloudflared, це до 2–3 хв.</p>
+        <div class="acts" style="margin:0"><button class="btn primary" id="domGo">Підключити</button></div>
+        <div class="err" id="domErr" role="alert">${esc(DOM.err)}</div></form>`, {c: 'vio'});
+    else {
+      const r = st.remote || {}, l = st.local || {}, [tc, tt] = STATUS[r.status] || ['bad', r.status || 'невідомо'];
+      const row = (name, ok, txt, warn) => `<div class="row"><div class="l"><b><span class="okdot ${ok ? '' : 'off'}"></span>${name}</b><small>${txt}</small>${warn ? `<small style="display:block;color:var(--yel)">${warn}</small>` : ''}</div></div>`;
+      body = win('стан', `
+        ${row('адреса', st.reachable !== false, `<span class="link">https://${esc(st.host)}</span>`, st.reachable === false ? 'Ззовні поки не відповідає. Після першого підключення DNS оновлюється до кількох хвилин — натисни «Оновити» трохи згодом.' : '')}
+        ${row('тунель у Cloudflare', tc === 'ok', `<span class="tag ${tc}">${esc(tt)}</span>${r.conns ? ` · з’єднань: ${r.conns}` : ''}`, r.error ? esc(r.error) : '')}
+        ${row('cloudflared на Хаті', l.ready, !l.installed ? 'не встановлено' : l.ready ? 'працює, з’єднаний' : l.active ? 'запущений, з’єднується…' : 'зупинений', l.ok === false ? esc(l.error) : '')}`, {c: 'vio'}) +
+      win('що доступно через домен', `
+        <p style="margin-top:0">Лише прийом даних від апок за їхніми ключами:</p>
+        <dl class="kv"><dt>організм</dt><dd>синхронізація з телефона (адреса для апки — https://${esc(st.host)}; щоб апка її взяла, підключи телефон заново в розділі «6 організм»)</dd>
+          <dt>перевірка</dt><dd>/api/ping</dd></dl>
+        <p class="note">Панель, файли й VidBox через домен <b>не відкриваються</b>: на будь-що інше публічні двері відповідають 404, а сама панель відмовляє запитам, що прийшли через Cloudflare. Відео через Cloudflare не пускаємо й навмисно: це суперечить їхнім правилам, тож VidBox лишається на Tailscale.</p>`, {c: 'yel'}) +
+      `<div class="acts"><button class="btn ghost danger" id="domOff">Від’єднати домен</button></div><div class="err" id="domErr" role="alert">${esc(DOM.err)}</div>`;
+    }
+    app.innerHTML = `<div class="wrap">${prompt('~/net', 'hata domain')}<h1 class="title">Домен${st && st.zone ? ` · ${esc(st.zone)}` : ''}</h1>
+      <p class="lead">Свій домен на Cloudflare: адреса в інтернеті для апок Хати без білої IP і відкритих портів.</p>${body}
+      <div class="acts"><button class="btn ghost" id="domRe">Оновити</button><span class="sp"></span><button class="btn primary" id="next">До панелі</button></div></div>`;
+    $('#next').onclick = () => { fromPanel = false; panel(); };
+    $('#domRe').onclick = () => domainPage();
+    if ($('#domF')) $('#domF').onsubmit = async e => {
+      e.preventDefault();
+      const b = $('#domGo'), token = $('#domTok').value.trim();
+      if (!token) { $('#domErr').textContent = 'Встав API-токен'; return; }
+      b.disabled = true; b.innerHTML = '<span class="spin"></span> Налаштовую Cloudflare і ставлю тунель…';
+      const r = await api('/api/domain', {op: 'connect', token, sub: $('#domSub').value.trim()}, 1300000);
+      if (r.ok === false) { DOM.err = r.error; DOM.st = await api('/api/domain'); render(); return; }
+      DOM.err = ''; DOM.st = r; toast(`Готово: https://${r.host}`); render();
+    };
+    if ($('#domOff')) $('#domOff').onclick = async () => {
+      if (!confirm('Від’єднати домен? Хата зупинить тунель і прибере в Cloudflare свій тунель і DNS-запис. Апки, що надсилають дані через домен, перейдуть на Tailscale лише після повторного підключення.')) return;
+      const r = await api('/api/domain', {op: 'disconnect'}, 200000);
+      toast(r.warn ? `Від’єднано. ${r.warn}` : 'Домен від’єднано');
+      domainPage();
     };
   }
 }

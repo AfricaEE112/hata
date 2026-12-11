@@ -42,6 +42,16 @@ jobs:
           gazda status || true           # без sudo — має чемно попросити права
           sudo gazda status
 
+      # Домен: cloudflared з репозиторію Cloudflare ставиться, служба hata-tunnel коректна, токен береться зі змінної
+      - name: Tunnel (cloudflared install, unit)
+        run: |
+          sudo python3 -c "import sys; sys.path.insert(0, '/opt/hata/src/core'); import gazda; gazda.tunnel_install(); print(gazda.tunnel_status())"
+          cloudflared --version
+          cloudflared tunnel run --help | grep -q TUNNEL_TOKEN
+          cloudflared tunnel --help | grep -q -- --metrics
+          sudo systemd-analyze verify /etc/systemd/system/hata-tunnel.service
+          systemctl is-enabled hata-tunnel && exit 1 || true     # без «Підключити» в панелі тунель не вмикається
+
       # тестовий «зовнішній диск» з міткою media
       - name: Test disk
         run: |
@@ -95,3 +105,12 @@ jobs:
 
       - name: Fail if the wizard check failed
         run: test -f hata-out/OK
+
+  # Домен і публічні двері: імітація API Cloudflare + Хата в демо-режимі (без root)
+  domain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Domain, tunnel config and public door
+        run: python3 core/ci/domain_test.py

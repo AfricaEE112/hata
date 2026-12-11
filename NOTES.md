@@ -160,6 +160,17 @@
 - Перевірити кабель/порт мосту RTL9201 (USB 3, інший кабель). Стежити: Seagate 3 ТБ — 136 CRC; SkyHawk 2 ТБ — High Fly Writes 1960; WDC 1 ТБ — 3 CRC, ресурс паркування вичерпано (тримати копії свіжими, не єдине сховище).
 - Діагностика при наступному відвалі: `sudo dmesg -T | grep -iE "usb|reset|i/o error|offline"` + `smartctl -a -d sat`.
 
+## Домен hatainukraine.win і тунель Cloudflare (11.12)
+
+Домен куплено в Cloudflare. Білої IP немає (CGNAT), тож доступ ззовні — лише через Cloudflare Tunnel.
+
+- **Принцип не міняється:** панель і VidBox — тільки вдома й через Tailscale. Тунель веде на **публічні двері** — окремий порт Хати `127.0.0.1:8081` (`domain.PUBLIC_PORT`). Вони пропускають лише `domain.PUBLIC`: `GET /api/ping`, `POST /api/organism/ingest`, решта — 404. Додатково панель (порт 80) відмовляє (403) будь-якому запиту з заголовками `Cf-Connecting-IP`/`Cf-Ray`, якщо тунель колись вручну спрямують на неї.
+- **Як підключається:** Мережа → «Домен» → API-токен (Account · Cloudflare Tunnel · Edit; Zone · DNS · Edit; Zone · Zone · Read). `core/domain.py` (користувач hata, stdlib) створює тунель «hata» з керуванням у Cloudflare, правило `api.<домен> → http://127.0.0.1:8081`, решта — `http_status:404`, і CNAME `api.<домен> → <id>.cfargotunnel.com`. Токен тунелю віддає gazda (`do: tunnel`): той ставить cloudflared з `pkg.cloudflare.com`, пише `/etc/hata/tunnel.env` (0600), вмикає `hata-tunnel.service` (DynamicUser, пісочниця, метрики на `127.0.0.1:20241/ready`). «Від'єднати» зупиняє службу й прибирає тунель і DNS-запис. Токен API — у `hata.json` (0600), після від'єднання стирається.
+- **Організм:** з доменом пара телефона дає `https://api.<домен>` — синхронізація без Tailscale (телефон треба підключити заново).
+- **Відео через Cloudflare не пускаємо:** правила Cloudflare забороняють стримінг відео через їхній проксі (крім Stream/R2), ризикувати акаунтом із доменом не варто.
+- **CI:** `core/ci/domain_test.py` (імітація API Cloudflare: тунель, правило, DNS, двері, 403 панелі, від'єднання), у `install` — встановлення cloudflared і перевірка служби.
+- [ ] Далі: Worker-сторож (cron пінгує `https://api.<домен>/api/ping` → Telegram, коли Хата зникла; той самий токен + Workers Scripts · Edit); Email Routing `hata@<домен>`; `mc.<домен>` → Tailscale-адреса для Minecraft; локальні імена з сертифікатом (DNS-01) замість `ts.net`.
+
 ## ТО — статистика стану сервера (ідея користувача, 25.11)
 
 **Стан (25.11): зроблено — розділ «то» в панелі (клавіша 5; до 26.11 — 9), `core/health.py` у gazda.** Що саме:
