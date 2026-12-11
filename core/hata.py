@@ -1349,8 +1349,12 @@ def main():
     house.init(DATA)
     organism.init(DATA)
     threading.Thread(target=bk_scheduler, daemon=True).start()
-    pub = Server(('127.0.0.1', domain.PUBLIC_PORT), PublicHandler)     # публічні двері для тунелю
-    threading.Thread(target=pub.serve_forever, daemon=True).start()
+    try:                                   # публічні двері для тунелю; не піднялись — панель однаково працює
+        pub = Server(('127.0.0.1', domain.PUBLIC_PORT), PublicHandler)
+        threading.Thread(target=pub.serve_forever, daemon=True).start()
+    except OSError as e:
+        print('Hata: публічні двері на 127.0.0.1:%d не відкрились (%s) — домен для апок не працюватиме'
+              % (domain.PUBLIC_PORT, e), flush=True)
     srv = Server(('0.0.0.0', PORT), Handler)
     print('Hata: панель на порту %d%s' % (PORT, ' (демо без gazda)' if DEMO else ''), flush=True)
     srv.serve_forever()
