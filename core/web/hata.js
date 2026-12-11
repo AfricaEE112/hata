@@ -421,7 +421,8 @@ async function panel(soft) {
       <dt>tailscale</dt><dd>${ts.state === 'Running' ? `<span class="okdot"></span>${esc(ts.name)}` : ts.installed ? 'не підключено' : 'не встановлено'}</dd>
       ${ts.state === 'Running' ? `<dt>ззовні</dt><dd class="link">${ts.https ? `<a href="https://${esc(ts.name)}:8443/">vidbox</a> · <a href="https://${esc(ts.name)}/">панель</a>`
         : `<a href="http://${esc(ts.name)}:8800/">vidbox</a> · <a href="http://${esc(ts.name)}/">панель</a>`}</dd>` : ''}
-      ${(s.domain || {}).host ? `<dt>домен</dt><dd><span class="okdot"></span>${esc(s.domain.host)} <small>для апок</small></dd>` : ''}</dl>
+      ${(s.domain || {}).host ? `<dt>домен</dt><dd><span class="okdot"></span>${esc(s.domain.host)} <small>для апок</small></dd>` : ''}
+      ${(s.domain || {}).panel ? `<dt>з інтернету</dt><dd class="link"><a href="https://${esc(s.domain.panel)}/">панель</a> <small>за Cloudflare Access</small></dd>` : ''}</dl>
       ${ts.state === 'Running' && !ts.https ? `<p class="note" id="tsHttpsNote">Щоб поставити Хату й VidBox на головний екран як апки (телефон, Mac, Windows), потрібні HTTPS-адреси.</p>` : ''}
       ${ts.https ? `<p class="note">Апка: відкрий https-адресу → «Поділитися → На початковий екран» (iPhone), «Встановити» в меню (Android, Chrome, Edge) або «Файл → Додати в Dock» (Safari на Mac).</p>` : ''}
     <div class="gh"><span>трафік</span><b id="netNow">—</b></div><div class="graph net" id="netG" aria-hidden="true"></div>
@@ -661,11 +662,13 @@ async function wifiPage(rescan = true) {
 
 // Сторінка «Домен»: свій домен на Cloudflare і тунель. Хата сама створює тунель і DNS-запис за API-токеном.
 // Тунель веде лише на «публічні двері» (прийом даних від апок), панель і VidBox — як і раніше, тільки вдома й через Tailscale.
-const DOM = {st: null, err: '', busy: false};
+const DOM = {st: null, err: '', busy: false, perr: ''};
+let domainRender = () => {};
 async function domainPage() {
   stopPanel(); fromPanel = true; wizTop();
   DOM.st = null; DOM.err = ''; render();
   DOM.st = await api('/api/domain', undefined, 60000); render();
+  domainRender = render;
   function render() {
     const st = DOM.st;
     const STATUS = {healthy: ['ok', 'працює'], degraded: ['warn', 'частково (не всі з’єднання)'], down: ['bad', 'не на зв’язку'], inactive: ['bad', 'ще не підключався']};
@@ -696,7 +699,8 @@ async function domainPage() {
         <p style="margin-top:0">Лише прийом даних від апок за їхніми ключами:</p>
         <dl class="kv"><dt>організм</dt><dd>синхронізація з телефона (адреса для апки — https://${esc(st.host)}; щоб апка її взяла, підключи телефон заново в розділі «6 організм»)</dd>
           <dt>перевірка</dt><dd>/api/ping</dd></dl>
-        <p class="note">Панель, файли й VidBox через домен <b>не відкриваються</b>: на будь-що інше публічні двері відповідають 404, а сама панель відмовляє запитам, що прийшли через Cloudflare. Відео через Cloudflare не пускаємо й навмисно: це суперечить їхнім правилам, тож VidBox лишається на Tailscale.</p>`, {c: 'yel'}) +
+        <p class="note">На будь-що інше ця адреса відповідає 404. VidBox через Cloudflare не пускаємо навмисно: відео суперечить їхнім правилам, тож він лишається на Tailscale.</p>`, {c: 'yel'}) +
+      domPanel(st.panel) +
       `<div class="acts"><button class="btn ghost danger" id="domOff">Від’єднати домен</button></div><div class="err" id="domErr" role="alert">${esc(DOM.err)}</div>`;
     }
     app.innerHTML = `<div class="wrap">${prompt('~/net', 'hata domain')}<h1 class="title">Домен${st && st.zone ? ` · ${esc(st.zone)}` : ''}</h1>
@@ -713,6 +717,7 @@ async function domainPage() {
       if (r.ok === false) { DOM.err = r.error; DOM.st = await api('/api/domain'); render(); return; }
       DOM.err = ''; DOM.st = r; toast(`Готово: https://${r.host}`); render();
     };
+    bindDomPanel();
     if ($('#domOff')) $('#domOff').onclick = async () => {
       if (!confirm('Від’єднати домен? Хата зупинить тунель і прибере в Cloudflare свій тунель і DNS-запис. Апки, що надсилають дані через домен, перейдуть на Tailscale лише після повторного підключення.')) return;
       const r = await api('/api/domain', {op: 'disconnect'}, 200000);
@@ -720,6 +725,61 @@ async function domainPage() {
       domainPage();
     };
   }
+}
+
+// Панель з інтернету: hata.<домен> за Cloudflare Access (код на пошту лише запрошеним) + пароль панелі.
+function domPanel(p) {
+  if (!p) return win('панель з інтернету', `
+    <p style="margin-top:0">Можна відкрити панель за адресою <b>hata.&lt;домен&gt;</b>, щоб керувати Хатою без Tailscale. Спершу Cloudflare попросить код, який прийде на пошту (лише запрошеним адресам), потім Хата — свій пароль. Хата ще й сама перевіряє підпис входу Cloudflare для кожного запиту.</p>
+    <p class="note"><b>Один раз у Cloudflare:</b><br>
+      1. dash.cloudflare.com → <b>Zero Trust</b> → придумай назву команди → план <b>Free</b>.<br>
+      2. Zero Trust → Settings → Authentication → Login methods: має бути <b>One-time PIN</b> (якщо немає — Add new → One-time PIN).<br>
+      3. У токен <b>hata</b> (API Tokens → Edit) додай у політику акаунта: <b>Access: Apps and Policies → Edit</b> і <b>Access: Organizations, Identity Providers, and Groups → Read</b>.</p>
+    <form id="dpF" style="display:grid;gap:10px">
+      <label class="field"><span aria-hidden="true">❯</span><input id="dpMail" type="email" placeholder="твоя пошта" aria-label="Пошта першого запрошеного" autocapitalize="off" spellcheck="false"></label>
+      <div class="acts" style="margin:0"><button class="btn primary" id="dpGo">Відкрити панель з інтернету</button></div>
+      <div class="err" id="dpErr" role="alert">${esc(DOM.perr || '')}</div></form>`, {c: 'red', id: 'dpBox'});
+  const rows = p.emails.map(e => `<div class="row"><div class="l"><b>${esc(e)}</b></div><div class="r">${p.emails.length > 1 ? `<button class="btn ghost" data-unmail="${esc(e)}" aria-label="Прибрати ${esc(e)}">Прибрати</button>` : '<span class="note" style="margin:0">остання адреса</span>'}</div></div>`).join('');
+  return win('панель з інтернету', `
+    <dl class="kv" style="margin-top:0"><dt>адреса</dt><dd class="link"><a href="https://${esc(p.host)}/" target="_blank" rel="noopener">https://${esc(p.host)}</a></dd><dt>вхід</dt><dd>код на пошту (Cloudflare Access) → пароль панелі</dd></dl>
+    <p class="note">Запрошені — хто може отримати код. Запроси людину й надішли їй адресу: вона введе свою пошту, отримає код і далі — пароль панелі.</p>
+    ${rows}
+    <form id="dpAdd" class="row" style="flex-wrap:wrap;border-bottom:0"><label class="field" style="flex:1 1 240px"><span aria-hidden="true">❯</span><input id="dpNew" type="email" placeholder="пошта" aria-label="Пошта нового запрошеного" autocapitalize="off" spellcheck="false"></label><button class="btn" id="dpAddGo">Запросити</button></form>
+    <div class="err" id="dpErr" role="alert">${esc(DOM.perr || '')}</div>
+    <div class="acts"><button class="btn ghost danger" id="dpOff">Закрити панель з інтернету</button></div>`, {c: 'red', id: 'dpBox'});
+}
+function bindDomPanel() {
+  const p = (DOM.st || {}).panel;
+  const call = async (body, btn, busy) => {
+    if (btn) { btn.disabled = true; btn.innerHTML = `<span class="spin"></span> ${busy}`; }
+    const r = await api('/api/domain', body, 180000);
+    if (r.ok === false) { DOM.perr = r.error; } else { DOM.perr = ''; DOM.st = r; if (r.warn) toast(r.warn); }
+    domainRender();
+    return r;
+  };
+  if ($('#dpF')) $('#dpF').onsubmit = async e => {
+    e.preventDefault();
+    const m = $('#dpMail').value.trim();
+    if (!m) { $('#dpErr').textContent = 'Впиши свою пошту'; return; }
+    const r = await call({op: 'panel_on', emails: [m]}, $('#dpGo'), 'Налаштовую Cloudflare Access…');
+    if (r.ok !== false) toast(`Панель відкрито: https://${r.panel.host}`);
+  };
+  if ($('#dpAdd')) $('#dpAdd').onsubmit = async e => {
+    e.preventDefault();
+    const m = $('#dpNew').value.trim();
+    if (!m) return;
+    const r = await call({op: 'panel_emails', emails: p.emails.concat([m])}, $('#dpAddGo'), 'Запрошую…');
+    if (r.ok !== false) toast(`Запрошено: ${m}`);
+  };
+  $$('[data-unmail]').forEach(b => b.onclick = async () => {
+    if (!confirm(`Прибрати ${b.dataset.unmail}? Доступ закриється одразу: Хата перевіряє адресу в кожному запиті.`)) return;
+    await call({op: 'panel_emails', emails: p.emails.filter(x => x !== b.dataset.unmail)}, b, '');
+  });
+  if ($('#dpOff')) $('#dpOff').onclick = async () => {
+    if (!confirm('Закрити панель з інтернету? Хата прибере адресу, застосунок і правило Cloudflare Access. Вдома й через Tailscale панель працюватиме як і раніше.')) return;
+    await call({op: 'panel_off'}, $('#dpOff'), 'Закриваю…');
+    toast('Панель більше не відкривається з інтернету');
+  };
 }
 
 // Живі цифри: процесор, пам'ять, температура, трафік — раз на 2 секунди, поки сторінку видно.
