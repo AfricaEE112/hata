@@ -184,7 +184,9 @@ def main():
 
     # картини
     for k, (fn, w, h, title, extra) in art.PAINTINGS.items():
-        fn().save(os.path.join(tex, 'painting'), k, frametime=8)
+        pic = fn()
+        pic.n, pic.fr = 1, pic.fr[:1]      # гра не анімує картини (кадри стали б стиснутою стрічкою) — лише перший кадр
+        pic.save(os.path.join(tex, 'painting'), k)
         jw(os.path.join(DECOR, 'data', 'hata', 'painting_variant', k + '.json'), {
             'asset_id': 'hata:' + k, 'width': w, 'height': h,
             'title': {'text': title, 'color': 'yellow'}, 'author': {'text': 'Хата', 'color': 'gray'}})

@@ -254,6 +254,23 @@ def ny_hash():
     return h.hexdigest()[:12]
 
 
+def enchant_later():
+    """Сервер встановили/оновили ще до появи «Зачарувань до X» — збираємо набір у фоні (генератор даних, 1–3 хв),
+    далі сервер перезапуститься сам, коли нікого не буде."""
+    try:
+        st = state()
+        work = datagen(st['java'], os.path.join(SRV, 'server.jar'))
+        n = build_enchant(work, tuple(st['fmt']))
+        shutil.rmtree(work, ignore_errors=True)
+        chown()
+        st = state()
+        st.update(enchant=n, need_restart=True)
+        save(st)
+        print('mc: зібрано зачарування до X (%d)' % n, flush=True)
+    except Exception as e:
+        print('mc: зачарування до X не зібрались:', repr(e), flush=True)
+
+
 def refresh_ny():
     """Після оновлення Хати новорічний набір даних у світі мав би лишитись старим (копіюється лише при встановленні) —
     тоді кнопки «Грінч» чи «Подарунок з неба» кликали б функції, яких у світі ще немає. Тож оновлюємо його самі."""
@@ -271,6 +288,8 @@ def refresh_ny():
     st = state()
     st.update(ny_hash=hv, fmt=list(fmt), need_restart=True)   # картини й платівки гра бере лише при старті
     save(st)
+    if not (os.path.isdir(os.path.join(PACKS, 'hata_enchant')) or os.path.isdir(os.path.join(OFF, 'hata_enchant'))):
+        threading.Thread(target=enchant_later, daemon=True).start()
     if active():
         try:
             rcon('reload', timeout=60)

@@ -47,9 +47,8 @@ for fn in sorted(os.listdir(os.path.join(dp, 'painting_variant'))):
         continue
     im = Image.open(io.BytesIO(z.read(t)))
     fh = v['height'] * 16
-    anim = t + '.mcmeta' in zn
-    ok = im.width == v['width'] * 16 and (im.height == fh or anim and im.height % fh == 0)
-    check('картина %s %d×%d%s' % (k, v['width'], v['height'], ' (%d кадрів)' % (im.height // fh) if anim else ''), ok, im.size)
+    ok = im.size == (v['width'] * 16, fh) and t + '.mcmeta' not in zn     # картини гра не анімує — лише один кадр
+    check('картина %s %d×%d (один кадр)' % (k, v['width'], v['height']), ok, im.size)
 
 sounds = json.loads(z.read('assets/hata/sounds.json'))
 for fn in sorted(os.listdir(os.path.join(dp, 'jukebox_song'))):
