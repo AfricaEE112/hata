@@ -5,33 +5,10 @@ on:
 jobs:
   x:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '25'}
-      - run: |
-          python3 - <<'PY'
-          import json, urllib.request, os, subprocess, glob, collections
-          ua={'User-Agent':'Hata'}
-          g=lambda u: json.load(urllib.request.urlopen(urllib.request.Request(u,headers=ua)))
-          m=g('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json')
-          v=next(x for x in m['versions'] if x['id']=='26.4')
-          vj=g(v['url']); urllib.request.urlretrieve(vj['downloads']['server']['url'],'server.jar')
-          os.makedirs('gen',exist_ok=True)
-          r=subprocess.run(['java','-DbundlerMainClass=net.minecraft.data.Main','-jar','../server.jar','--reports','--server','--output','out'],cwd='gen',capture_output=True,text=True)
-          print(r.stdout[-1500:])
-          for f in glob.glob('gen/out/reports/**/*', recursive=True):
-              if 'biome' in f.lower() or 'dimension' in f.lower(): print('REPORT', f)
-          for f in glob.glob('gen/out/**/*ice_cave*', recursive=True): print('FILE', f)
-          for f in glob.glob('gen/out/**/dimension/overworld.json', recursive=True)+glob.glob('gen/out/**/multi_noise_biome_source_parameter_list/*.json', recursive=True):
-              print('==',f); print(open(f).read()[:1500])
-          p=glob.glob('gen/out/reports/biome_parameters/minecraft/overworld.json')
-          if p:
-              d=json.load(open(p[0])); bs=d.get('biomes') or d
-              c=collections.Counter(e['biome'] for e in bs); print('ENTRIES',len(bs)); print(c.most_common())
-              for e in bs:
-                  if 'ice_cave' in e['biome'] or 'dripstone' in e['biome'] or 'lush' in e['biome'] or 'sulfur' in e['biome'] or 'deep_dark' in e['biome']:
-                      print(json.dumps(e))
-          b=glob.glob('gen/out/**/worldgen/biome/ice_caves.json', recursive=True)
-          if b: print(open(b[0]).read()[:3000])
-          PY
+      - env: {HATA_MC_ROOT: '${{ runner.temp }}/mc', HATA_MC_NOSYS: '1'}
+        run: HATA_MC_JAVA="$JAVA_HOME/bin/java" python3 apps/minecraft/tests/exp_ice.py
