@@ -126,7 +126,7 @@ def demo_mc(req):
     if op == 'install':
         m.update(installed=True, active=True, version=req.get('version') or '26.4', mods=['Lithium 0.20', 'FerriteCore 8.1'],
                  fabric='0.19.2', xmx=req.get('xmx') or '2G', winter=bool(req.get('winter', True)), winterBuilt=bool(req.get('winter', True)),
-                 ny=True, backupsOn=True, whitelist=[], ops=[], mem=1610612736, whitelistOn=True, offline=False, auth=False, fabricOn=True,
+                 ny=True, backupsOn=True, whitelist=[], ops=[], mem=1610612736, whitelistOn=True, offline=False, auth=False, fabricOn=True, enchant=True, enchantBuilt=True,
                  props={'motd': '§b❄ §fХата §b❄ §7з Новим роком!', 'difficulty': 'normal', 'max-players': '10',
                         'view-distance': '8', 'pvp': 'true', 'gamemode': 'survival'},
                  backups=[{'name': 'world-20261205-0500.tar.gz', 'size': 48 * 1024 ** 2, 'at': int(time.time()) - 3600}])
@@ -138,7 +138,7 @@ def demo_mc(req):
     if op == 'op':
         n = req.get('nick')
         m['ops'] = [x for x in m['ops'] if x != n] + ([n] if req.get('on') else [])
-    if op in ('ny', 'winter'):
+    if op in ('ny', 'winter', 'enchant'):
         m[op] = bool(req.get('on'))
     if op == 'wlmode':
         m['whitelistOn'] = bool(req.get('on'))

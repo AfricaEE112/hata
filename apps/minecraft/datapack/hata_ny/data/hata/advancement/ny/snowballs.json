@@ -1,0 +1,24 @@
+{
+ "display": {
+  "icon": {
+   "id": "minecraft:snowball",
+   "components": {}
+  },
+  "title": {
+   "text": "Сніжкова війна"
+  },
+  "description": {
+   "text": "Кинь 100 сніжок"
+  },
+  "frame": "task",
+  "show_toast": true,
+  "announce_to_chat": true,
+  "hidden": false
+ },
+ "criteria": {
+  "m": {
+   "trigger": "minecraft:impossible"
+  }
+ },
+ "parent": "hata:ny/root"
+}

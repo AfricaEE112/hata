@@ -1,0 +1,17 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "group": "hata_painting",
+ "ingredients": [
+  "minecraft:painting",
+  "minecraft:glass",
+  "minecraft:red_dye"
+ ],
+ "result": {
+  "id": "minecraft:painting",
+  "count": 1,
+  "components": {
+   "minecraft:painting/variant": "hata:ornament"
+  }
+ }
+}

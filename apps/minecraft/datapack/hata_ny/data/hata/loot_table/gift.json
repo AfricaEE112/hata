@@ -1,38 +1,460 @@
 {
  "type": "minecraft:command",
  "pools": [
-  {"rolls": 1, "entries": [
-   {"type": "minecraft:item", "name": "minecraft:firework_rocket", "functions": [
-    {"function": "minecraft:set_count", "count": {"type": "minecraft:uniform", "min": 3, "max": 6}},
-    {"function": "minecraft:set_fireworks", "flight_duration": 2, "explosions": {"values": [
-     {"shape": "large_ball", "colors": [16711680, 16766720], "fade_colors": [16777215], "has_trail": true, "has_twinkle": true}], "mode": "replace_all"}}
-   ]}]},
-  {"rolls": {"type": "minecraft:uniform", "min": 2, "max": 3}, "entries": [
-   {"type": "minecraft:item", "name": "minecraft:cookie", "weight": 20, "functions": [
-    {"function": "minecraft:set_count", "count": {"type": "minecraft:uniform", "min": 6, "max": 16}},
-    {"function": "minecraft:set_name", "target": "item_name", "name": {"text": "Пряники"}}]},
-   {"type": "minecraft:item", "name": "minecraft:pumpkin_pie", "weight": 12, "functions": [
-    {"function": "minecraft:set_count", "count": {"type": "minecraft:uniform", "min": 2, "max": 6}}]},
-   {"type": "minecraft:item", "name": "minecraft:cake", "weight": 6, "functions": [
-    {"function": "minecraft:set_name", "target": "item_name", "name": {"text": "Святковий торт"}}]},
-   {"type": "minecraft:item", "name": "minecraft:snowball", "weight": 14, "functions": [
-    {"function": "minecraft:set_count", "count": 16}]},
-   {"type": "minecraft:item", "name": "minecraft:emerald", "weight": 12, "functions": [
-    {"function": "minecraft:set_count", "count": {"type": "minecraft:uniform", "min": 2, "max": 6}}]},
-   {"type": "minecraft:item", "name": "minecraft:gold_ingot", "weight": 8, "functions": [
-    {"function": "minecraft:set_count", "count": {"type": "minecraft:uniform", "min": 2, "max": 5}}]},
-   {"type": "minecraft:item", "name": "minecraft:iron_ingot", "weight": 10, "functions": [
-    {"function": "minecraft:set_count", "count": {"type": "minecraft:uniform", "min": 4, "max": 10}}]},
-   {"type": "minecraft:item", "name": "minecraft:diamond", "weight": 3, "functions": [
-    {"function": "minecraft:set_count", "count": {"type": "minecraft:uniform", "min": 1, "max": 2}}]},
-   {"type": "minecraft:item", "name": "minecraft:golden_apple", "weight": 4},
-   {"type": "minecraft:item", "name": "minecraft:spruce_sapling", "weight": 6, "functions": [
-    {"function": "minecraft:set_count", "count": 4}]},
-   {"type": "minecraft:item", "name": "minecraft:lantern", "weight": 8, "functions": [
-    {"function": "minecraft:set_count", "count": {"type": "minecraft:uniform", "min": 2, "max": 6}}]},
-   {"type": "minecraft:item", "name": "minecraft:coal", "weight": 3, "functions": [
-    {"function": "minecraft:set_count", "count": 1},
-    {"function": "minecraft:set_name", "target": "item_name", "name": {"text": "Вугілля для неслухняних"}}]}
-  ]}
+  {
+   "rolls": 1,
+   "entries": [
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:firework_rocket",
+     "functions": [
+      {
+       "function": "minecraft:set_count",
+       "count": {
+        "type": "minecraft:uniform",
+        "min": 3,
+        "max": 6
+       }
+      },
+      {
+       "function": "minecraft:set_fireworks",
+       "flight_duration": 2,
+       "explosions": {
+        "values": [
+         {
+          "shape": "large_ball",
+          "colors": [
+           16711680,
+           16766720
+          ],
+          "fade_colors": [
+           16777215
+          ],
+          "has_trail": true,
+          "has_twinkle": true
+         }
+        ],
+        "mode": "replace_all"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "rolls": {
+    "type": "minecraft:uniform",
+    "min": 2,
+    "max": 3
+   },
+   "entries": [
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:cookie",
+     "weight": 20,
+     "functions": [
+      {
+       "function": "minecraft:set_count",
+       "count": {
+        "type": "minecraft:uniform",
+        "min": 6,
+        "max": 16
+       }
+      },
+      {
+       "function": "minecraft:set_name",
+       "target": "item_name",
+       "name": {
+        "text": "Пряники"
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:pumpkin_pie",
+     "weight": 12,
+     "functions": [
+      {
+       "function": "minecraft:set_count",
+       "count": {
+        "type": "minecraft:uniform",
+        "min": 2,
+        "max": 6
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:cake",
+     "weight": 6,
+     "functions": [
+      {
+       "function": "minecraft:set_name",
+       "target": "item_name",
+       "name": {
+        "text": "Святковий торт"
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:snowball",
+     "weight": 14,
+     "functions": [
+      {
+       "function": "minecraft:set_count",
+       "count": 16
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:emerald",
+     "weight": 12,
+     "functions": [
+      {
+       "function": "minecraft:set_count",
+       "count": {
+        "type": "minecraft:uniform",
+        "min": 2,
+        "max": 6
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:gold_ingot",
+     "weight": 8,
+     "functions": [
+      {
+       "function": "minecraft:set_count",
+       "count": {
+        "type": "minecraft:uniform",
+        "min": 2,
+        "max": 5
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:iron_ingot",
+     "weight": 10,
+     "functions": [
+      {
+       "function": "minecraft:set_count",
+       "count": {
+        "type": "minecraft:uniform",
+        "min": 4,
+        "max": 10
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:diamond",
+     "weight": 3,
+     "functions": [
+      {
+       "function": "minecraft:set_count",
+       "count": {
+        "type": "minecraft:uniform",
+        "min": 1,
+        "max": 2
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:golden_apple",
+     "weight": 4
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:spruce_sapling",
+     "weight": 6,
+     "functions": [
+      {
+       "function": "minecraft:set_count",
+       "count": 4
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:lantern",
+     "weight": 8,
+     "functions": [
+      {
+       "function": "minecraft:set_count",
+       "count": {
+        "type": "minecraft:uniform",
+        "min": 2,
+        "max": 6
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:coal",
+     "weight": 3,
+     "functions": [
+      {
+       "function": "minecraft:set_count",
+       "count": 1
+      },
+      {
+       "function": "minecraft:set_name",
+       "target": "item_name",
+       "name": {
+        "text": "Вугілля для неслухняних"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "rolls": 1,
+   "entries": [
+    {
+     "type": "minecraft:empty",
+     "weight": 60
+    },
+    {
+     "type": "minecraft:loot_table",
+     "value": "hata:painting",
+     "weight": 28
+    },
+    {
+     "type": "minecraft:loot_table",
+     "value": "hata:disc",
+     "weight": 12
+    }
+   ]
+  },
+  {
+   "rolls": 1,
+   "entries": [
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:apple",
+     "weight": 5,
+     "functions": [
+      {
+       "function": "minecraft:set_components",
+       "components": {
+        "minecraft:item_name": {
+         "text": "Мандаринка"
+        },
+        "minecraft:item_model": "hata:mandarin",
+        "minecraft:max_stack_size": 16,
+        "minecraft:food": {
+         "nutrition": 4,
+         "saturation": 2.4
+        },
+        "minecraft:consumable": {
+         "consume_seconds": 1.0,
+         "animation": "eat",
+         "sound": "minecraft:entity.generic.eat",
+         "has_consume_particles": true,
+         "on_consume_effects": []
+        },
+        "minecraft:custom_data": {
+         "hata": "mandarin"
+        }
+       }
+      },
+      {
+       "function": "minecraft:set_count",
+       "count": {
+        "type": "minecraft:uniform",
+        "min": 3,
+        "max": 8
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:mushroom_stew",
+     "weight": 2,
+     "functions": [
+      {
+       "function": "minecraft:set_components",
+       "components": {
+        "minecraft:item_name": {
+         "text": "Кутя"
+        },
+        "minecraft:item_model": "hata:kutia",
+        "minecraft:max_stack_size": 16,
+        "minecraft:food": {
+         "nutrition": 10,
+         "saturation": 12.0
+        },
+        "minecraft:consumable": {
+         "consume_seconds": 2.0,
+         "animation": "eat",
+         "sound": "minecraft:entity.generic.eat",
+         "has_consume_particles": true,
+         "on_consume_effects": [
+          {
+           "type": "minecraft:apply_effects",
+           "effects": [
+            {
+             "id": "minecraft:regeneration",
+             "duration": 200,
+             "amplifier": 0
+            }
+           ]
+          }
+         ]
+        },
+        "minecraft:custom_data": {
+         "hata": "kutia"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:mushroom_stew",
+     "weight": 2,
+     "functions": [
+      {
+       "function": "minecraft:set_components",
+       "components": {
+        "minecraft:item_name": {
+         "text": "Гаряче какао"
+        },
+        "minecraft:item_model": "hata:cocoa",
+        "minecraft:max_stack_size": 16,
+        "minecraft:food": {
+         "nutrition": 6,
+         "saturation": 6.0
+        },
+        "minecraft:consumable": {
+         "consume_seconds": 1.6,
+         "animation": "drink",
+         "sound": "minecraft:entity.generic.drink",
+         "has_consume_particles": false,
+         "on_consume_effects": [
+          {
+           "type": "minecraft:remove_effects",
+           "effects": "minecraft:freezing"
+          },
+          {
+           "type": "minecraft:apply_effects",
+           "effects": [
+            {
+             "id": "minecraft:regeneration",
+             "duration": 100,
+             "amplifier": 0
+            }
+           ]
+          }
+         ]
+        },
+        "minecraft:custom_data": {
+         "hata": "cocoa"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:honey_bottle",
+     "weight": 2,
+     "functions": [
+      {
+       "function": "minecraft:set_components",
+       "components": {
+        "minecraft:item_name": {
+         "text": "Узвар"
+        },
+        "minecraft:item_model": "hata:uzvar",
+        "minecraft:max_stack_size": 16,
+        "minecraft:food": {
+         "nutrition": 4,
+         "saturation": 4.0
+        },
+        "minecraft:consumable": {
+         "consume_seconds": 1.6,
+         "animation": "drink",
+         "sound": "minecraft:entity.generic.drink",
+         "has_consume_particles": false,
+         "on_consume_effects": [
+          {
+           "type": "minecraft:apply_effects",
+           "effects": [
+            {
+             "id": "minecraft:speed",
+             "duration": 2400,
+             "amplifier": 0
+            }
+           ]
+          }
+         ]
+        },
+        "minecraft:custom_data": {
+         "hata": "uzvar"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:mushroom_stew",
+     "weight": 2,
+     "functions": [
+      {
+       "function": "minecraft:set_components",
+       "components": {
+        "minecraft:item_name": {
+         "text": "Олів'є"
+        },
+        "minecraft:item_model": "hata:olivie",
+        "minecraft:max_stack_size": 16,
+        "minecraft:food": {
+         "nutrition": 10,
+         "saturation": 10.0
+        },
+        "minecraft:consumable": {
+         "consume_seconds": 2.0,
+         "animation": "eat",
+         "sound": "minecraft:entity.generic.eat",
+         "has_consume_particles": true,
+         "on_consume_effects": [
+          {
+           "type": "minecraft:apply_effects",
+           "effects": [
+            {
+             "id": "minecraft:absorption",
+             "duration": 1200,
+             "amplifier": 0
+            }
+           ]
+          }
+         ]
+        },
+        "minecraft:custom_data": {
+         "hata": "olivie"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
  ]
 }

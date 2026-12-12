@@ -1,0 +1,13 @@
+{
+ "asset_id": "hata:gingerbread",
+ "width": 1,
+ "height": 1,
+ "title": {
+  "text": "Пряничок",
+  "color": "yellow"
+ },
+ "author": {
+  "text": "Хата",
+  "color": "gray"
+ }
+}

@@ -1,0 +1,78 @@
+{
+ "type": "minecraft:command",
+ "pools": [
+  {
+   "rolls": 1,
+   "entries": [
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:music_disc_cat",
+     "functions": [
+      {
+       "function": "minecraft:set_components",
+       "components": {
+        "minecraft:jukebox_playable": "hata:shchedryk",
+        "minecraft:item_model": "hata:disc_shchedryk",
+        "minecraft:item_name": {
+         "text": "Новорічна платівка"
+        },
+        "minecraft:rarity": "rare"
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:music_disc_cat",
+     "functions": [
+      {
+       "function": "minecraft:set_components",
+       "components": {
+        "minecraft:jukebox_playable": "hata:jingle_bells",
+        "minecraft:item_model": "hata:disc_jingle_bells",
+        "minecraft:item_name": {
+         "text": "Новорічна платівка"
+        },
+        "minecraft:rarity": "rare"
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:music_disc_cat",
+     "functions": [
+      {
+       "function": "minecraft:set_components",
+       "components": {
+        "minecraft:jukebox_playable": "hata:deck_the_halls",
+        "minecraft:item_model": "hata:disc_deck_the_halls",
+        "minecraft:item_name": {
+         "text": "Новорічна платівка"
+        },
+        "minecraft:rarity": "rare"
+       }
+      }
+     ]
+    },
+    {
+     "type": "minecraft:item",
+     "name": "minecraft:music_disc_cat",
+     "functions": [
+      {
+       "function": "minecraft:set_components",
+       "components": {
+        "minecraft:jukebox_playable": "hata:we_wish_you",
+        "minecraft:item_model": "hata:disc_we_wish_you",
+        "minecraft:item_name": {
+         "text": "Новорічна платівка"
+        },
+        "minecraft:rarity": "rare"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

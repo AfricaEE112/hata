@@ -1,0 +1,50 @@
+{
+ "display": {
+  "icon": {
+   "id": "minecraft:music_disc_cat",
+   "components": {
+    "minecraft:item_model": "hata:disc_shchedryk"
+   }
+  },
+  "title": {
+   "text": "Щедрик-щедрик"
+  },
+  "description": {
+   "text": "Постав «Щедрика» в програвач"
+  },
+  "frame": "task",
+  "show_toast": true,
+  "announce_to_chat": true,
+  "hidden": false
+ },
+ "criteria": {
+  "p": {
+   "trigger": "minecraft:item_used_on_block",
+   "conditions": {
+    "location": {
+     "type": "minecraft:all_of",
+     "terms": [
+      {
+       "type": "minecraft:location_check",
+       "predicate": {
+        "block": {
+         "blocks": "minecraft:jukebox"
+        }
+       }
+      },
+      {
+       "type": "minecraft:match_tool",
+       "predicate": {
+        "items": "minecraft:music_disc_cat",
+        "components": {
+         "minecraft:jukebox_playable": "hata:shchedryk"
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ },
+ "parent": "hata:ny/root"
+}

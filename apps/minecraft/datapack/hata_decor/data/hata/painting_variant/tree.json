@@ -1,0 +1,13 @@
+{
+ "asset_id": "hata:tree",
+ "width": 2,
+ "height": 3,
+ "title": {
+  "text": "Ялинка",
+  "color": "yellow"
+ },
+ "author": {
+  "text": "Хата",
+  "color": "gray"
+ }
+}

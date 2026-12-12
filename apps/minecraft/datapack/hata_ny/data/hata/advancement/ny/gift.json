@@ -1,0 +1,26 @@
+{
+ "display": {
+  "icon": {
+   "id": "minecraft:bundle",
+   "components": {
+    "minecraft:item_model": "hata:gift_box"
+   }
+  },
+  "title": {
+   "text": "Під ялинкою"
+  },
+  "description": {
+   "text": "Забери щоденний подарунок: /trigger podarunok"
+  },
+  "frame": "task",
+  "show_toast": true,
+  "announce_to_chat": true,
+  "hidden": false
+ },
+ "criteria": {
+  "m": {
+   "trigger": "minecraft:impossible"
+  }
+ },
+ "parent": "hata:ny/root"
+}

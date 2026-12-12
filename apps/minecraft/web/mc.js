@@ -140,6 +140,8 @@ function mcDraw() {
       ${s.winterBuilt ? `<label class="mc-chk"><input type="checkbox" id="mcWin" ${s.winter ? 'checked' : ''}><span>Зимовий світ
         <small>Сніг замість дощу всюди на суходолі, сніговий покрив і лід — у нових ділянках. Перемикання перезапускає сервер (~30 с).</small>
         <small id="mcWinNote" style="color:var(--yel)"></small></span></label>` : ''}
+      ${s.enchantBuilt ? `<label class="mc-chk"><input type="checkbox" id="mcEnch" ${s.enchant ? 'checked' : ''}><span>Зачарування до X рівня
+        <small>Гострота, захист, ефективність, удача та інші — до X. Стіл дає як звичайно, вище — книгами в ковадлі. Друзям нічого ставити. Перемикання перезапускає сервер (~30 с).</small></span></label>` : ''}
       <label class="mc-chk"><input type="checkbox" id="mcEv" ${s.events !== false ? 'checked' : ''}><span>Випадкові події
         <small>Поки хтось грає, раз на 35–70 хв: Святий Миколай губить подарунок біля випадкового гравця, а зрідка (10:00–23:00) приходить Грінч — переможіть, і він віддасть украдене.</small></span></label>
       <div class="acts" style="margin-top:12px"><button class="btn" data-mcdo="snow">Сніг зараз</button><button class="btn" data-mcdo="fireworks">Феєрверк для всіх</button>
@@ -291,7 +293,7 @@ function mcUpgHtml(w, r) {
       лишить ділянку з вашою базою (на всю висоту) і зітре решту — сервер згенерує її заново вже на новій версії, Chunky — наперед.</p>
     ${upErr ? `<p class="err">Оновлення не вдалось: ${esc(job.error)}</p>` : ''}
     ${last ? `<p class="note">Останнє оновлення: ${esc(last.from || '?')} → ${esc(last.to)}, лишено X ${last.keep[0]}…${last.keep[2]}, Z ${last.keep[1]}…${last.keep[3]}
-      (${mcN(last.kept)} чанків), заново — ${mcN(last.dropped)} чанків. Копія до оновлення: ${esc((last.backup || '').replace(/^world-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/, '$3.$2.$1 $4:$5'))}.</p>` : ''}
+      (${mcN(last.kept)} чанків), заново — ${mcN(last.dropped)} чанків. Копія до оновлення: ${esc((last.backup || '').replace(/^world-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/, '$3.$2.$1 $4:$5'))}.${last.disabled && last.disabled.length ? `<br><span style="color:var(--yel)">Несумісні з ${esc(last.to)} набори вимкнено: ${esc(last.disabled.join(', '))} — сервер працює без них, онови Хату й натисни «Оновити моди сервера».</span>` : ''}</p>` : ''}
     <div class="mc-form">
       <label class="fld"><span>версія</span><select id="mcUpVer">${(MC.vers && MC.vers.versions || []).map(x => `<option ${x === (u.ver || MC.vers.newest || MC.vers.latest) ? 'selected' : ''}>${esc(x)}</option>`).join('') || '<option value="">остання</option>'}</select></label>
     </div>
@@ -355,6 +357,10 @@ function mcBind() {
   $$('#mcBody [data-mcev]').forEach(b => b.onclick = () => mcAct({op: 'event', what: b.dataset.mcev}, b.dataset.mcev === 'grinch' ? 'Грінч прийшов!' : 'Подарунок полетів', b));
   $('#mcReinst').onclick = () => { if (confirm('Сервер зупиниться на 1–3 хв, завантажить свіжі моди й запуститься знову. Світ лишиться. Продовжити?')) mcAct({op: 'reinstall'}, 'Оновлюю моди — сторінка покаже, коли готово'); };
   $('#mcNy').onchange = e => mcAct({op: 'ny', on: e.target.checked}, e.target.checked ? 'Новорічне увімкнено' : 'Новорічне вимкнено');
+  if ($('#mcEnch')) $('#mcEnch').onchange = e => {
+    if (!confirm('Сервер перезапуститься (~30 с). Продовжити?')) { e.target.checked = !e.target.checked; return; }
+    mcAct({op: 'enchant', on: e.target.checked}, e.target.checked ? 'Зачарування до X увімкнено' : 'Зачарування — як у звичайній грі');
+  };
   if ($('#mcWin')) $('#mcWin').onchange = e => {
     if (!confirm('Сервер перезапуститься (~30 с). Продовжити?')) { e.target.checked = !e.target.checked; return; }
     mcAct({op: 'winter', on: e.target.checked}, e.target.checked ? 'Зимовий світ увімкнено' : 'Зимовий світ вимкнено');

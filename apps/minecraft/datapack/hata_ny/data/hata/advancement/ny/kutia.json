@@ -1,0 +1,36 @@
+{
+ "display": {
+  "icon": {
+   "id": "minecraft:mushroom_stew",
+   "components": {
+    "minecraft:item_model": "hata:kutia"
+   }
+  },
+  "title": {
+   "text": "Святвечір"
+  },
+  "description": {
+   "text": "Скуштуй кутю"
+  },
+  "frame": "task",
+  "show_toast": true,
+  "announce_to_chat": true,
+  "hidden": false
+ },
+ "criteria": {
+  "e": {
+   "trigger": "minecraft:consume_item",
+   "conditions": {
+    "item": {
+     "items": "minecraft:mushroom_stew",
+     "components": {
+      "minecraft:custom_data": {
+       "hata": "kutia"
+      }
+     }
+    }
+   }
+  }
+ },
+ "parent": "hata:ny/root"
+}

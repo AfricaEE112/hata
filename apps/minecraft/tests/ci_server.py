@@ -106,6 +106,28 @@ if os.path.exists(os.path.join(mc.PACKS, 'hata_winter', 'data', 'minecraft', 'di
             near += bool(m and int(m.group(1).replace(',', '')) < 1000)
     check('льодові печери: ближче 1000 блоків з більшості точок', near >= 5, '%d з 9 (у звичайній грі ~3)' % near)
 
+# ── картини, платівки, зачарування до X ──
+packs = r('datapack list enabled')
+check('набір картин і платівок увімкнено', 'hata_decor' in packs, packs[:300])
+check('набір зачарувань до X увімкнено', 'hata_enchant' in packs and (st.get('enchant') or 0) > 15, str(st.get('enchant')))
+check('картина з подарунка', 'Dropped' in r('loot spawn 0 120 0 loot hata:painting'))
+check('платівка з подарунка', 'Dropped' in r('loot spawn 0 120 0 loot hata:disc'))
+r('forceload add 0 0')
+r('setblock 2 100 2 minecraft:jukebox')
+ins = r('item replace block 2 100 2 container.0 with minecraft:music_disc_cat[minecraft:jukebox_playable="hata:shchedryk",minecraft:item_model="hata:disc_shchedryk"]')
+rec = r('data get block 2 100 2')
+check('платівка «Щедрик» у програвачі', 'hata:shchedryk' in rec, (ins + ' | ' + rec)[:300])
+r('summon minecraft:armor_stand 0 120 0 {Tags:["hata.e"],NoGravity:1b}')
+time.sleep(1)                                    # сутність з'являється наступним тіком
+r('item replace entity @e[tag=hata.e,limit=1] weapon.mainhand with minecraft:diamond_sword')
+e10, e11 = r('enchant @e[tag=hata.e,limit=1] minecraft:sharpness 10'), r('enchant @e[tag=hata.e,limit=1] minecraft:sharpness 11')
+check('зачарування: Гострота X можна, XI — ні', 'pplied' in e10 and 'pplied' not in e11, e10[:120] + ' | ' + e11[:120])
+r('item replace entity @e[tag=hata.e,limit=1] weapon.mainhand with minecraft:fishing_rod')
+check('зачарування: Приманка лишилась до III', 'pplied' not in r('enchant @e[tag=hata.e,limit=1] minecraft:lure 4'))
+r('kill @e[tag=hata.e]')
+props = mc.props_read()
+check('сервер пропонує ресурспак', props.get('resource-pack') == mc.RESPACK_URL and len(props.get('resource-pack-sha1', '')) == 40, props.get('resource-pack', ''))
+
 r('forceload add -16 -16 16 16')
 r('fill -6 99 -6 6 99 6 minecraft:stone')
 r('fill -6 100 -6 6 115 6 minecraft:air')
@@ -118,8 +140,9 @@ check('ялинка: кулька', 'passed' in r('execute if block 3 102 0 mine
 
 FN = os.path.join(mc.PACKS, 'hata_ny', 'data', 'hata', 'function')
 for line in open(os.path.join(FN, 'santa.mcfunction'), encoding='utf-8'):   # прямо — щоб побачити помилку, якщо є
-    if line.startswith('summon'):
-        r('execute positioned 8 100 8 run ' + line.strip())
+    if line.startswith('summon'):                                             # (довший за межу RCON ~1,4 КБ — функцією)
+        r(('execute positioned 8 100 8 run ' + line.strip()) if len(line.encode()) < 1300 else
+          'execute positioned 8 100 8 run function hata:santa')
 for line in open(os.path.join(FN, 'fireworks.mcfunction'), encoding='utf-8'):
     r('execute positioned 0 140 0 run ' + line.strip())
     break
@@ -132,6 +155,12 @@ o1 = r('data get entity @e[type=minecraft:wandering_trader,tag=hata.santa,limit=
 o7 = r('data get entity @e[type=minecraft:wandering_trader,tag=hata.santa,limit=1] Offers.Recipes[6].sell.id')
 check('Миколай: пряники', 'cookie' in o1, o1)
 check('Миколай: 7 пропозицій (вугілля)', 'coal' in o7, o7)
+o8 = r('data get entity @e[type=minecraft:wandering_trader,tag=hata.santa,limit=1] Offers.Recipes[7].sell.components')
+o12 = r('data get entity @e[type=minecraft:wandering_trader,tag=hata.santa,limit=1] Offers.Recipes[11].sell.components')
+check('Миколай: новорічні платівки', 'hata:shchedryk' in o8, o8[:200])
+check('Миколай: гірлянди-картини', 'hata:garland_long' in o12, o12[:200])
+o17 = r('data get entity @e[type=minecraft:wandering_trader,tag=hata.santa,limit=1] Offers.Recipes[16].sell.components')
+check('Миколай: какао знімає замерзання 26.4', 'freezing' in o17, o17[:300])
 check('Миколай не зникає', 'passed' in r('execute if entity @e[type=minecraft:wandering_trader,tag=hata.santa,nbt={DespawnDelay:0}]').lower())
 r('execute positioned 8 100 8 run function hata:santa')
 time.sleep(1)

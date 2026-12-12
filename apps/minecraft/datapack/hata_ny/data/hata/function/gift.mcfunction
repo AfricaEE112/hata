@@ -1,4 +1,5 @@
 loot give @s loot hata:gift
+advancement grant @s only hata:ny/gift
 scoreboard players set @s hata.got 1
 scoreboard players set @s podarunok 0
 playsound minecraft:entity.player.levelup player @s ~ ~ ~ 1 1.5

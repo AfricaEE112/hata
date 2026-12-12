@@ -215,14 +215,42 @@ def install_ny(fmt):
         f.write(mcmeta('Хата: Новий рік — ялинка, Миколай, подарунки, феєрверк', fmt))
 
 
+def install_decor(fmt):
+    """Картини, платівки й рецепти (apps/minecraft/datapack/hata_decor) — увімкнені завжди: якщо прибрати, гра забуде
+    повішені картини й платівки в скринях, і вони зникнуть. Тому окремо від новорічного, яке вимикається."""
+    dst = os.path.join(PACKS, 'hata_decor')
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(os.path.join(APP, 'datapack', 'hata_decor'), dst)
+    with open(os.path.join(dst, 'pack.mcmeta'), 'w') as f:
+        f.write(mcmeta('Хата: новорічні картини й платівки', fmt))
+
+
+# Текстури й музика — ресурспак, який сервер сам пропонує кожному гравцю при вході (друзям нічого ставити).
+# Лежить у репозиторії; Хата оновлюється лише з main, тож файл тут = файл за посиланням, і sha1 рахуємо з нього.
+RESPACK = os.path.join(APP, 'resourcepack', 'hata.zip')
+RESPACK_URL = 'https://raw.githubusercontent.com/AfricaEE112/hata/main/apps/minecraft/resourcepack/hata.zip'
+
+
+def set_respack():
+    if not os.path.isfile(RESPACK):
+        return
+    sha = hashlib.sha1(open(RESPACK, 'rb').read()).hexdigest()
+    props_write({'resource-pack': RESPACK_URL, 'resource-pack-sha1': sha, 'require-resource-pack': 'false',
+                 'resource-pack-prompt': json.dumps({'text': 'Новорічні картини, гірлянди й платівки Хати ❄', 'color': 'aqua'},
+                                                    ensure_ascii=False)})
+
+
 def ny_hash():
     h = hashlib.sha1()
-    src = os.path.join(APP, 'datapack', 'hata_ny')
-    for root, _, files in sorted(os.walk(src)):
-        for fn in sorted(files):
-            p = os.path.join(root, fn)
-            h.update(os.path.relpath(p, src).encode())
-            h.update(open(p, 'rb').read())
+    for sub in (('datapack', 'hata_ny'), ('datapack', 'hata_decor')):
+        src = os.path.join(APP, *sub)
+        for root, _, files in sorted(os.walk(src)):
+            for fn in sorted(files):
+                p = os.path.join(root, fn)
+                h.update(os.path.relpath(p, src).encode())
+                h.update(open(p, 'rb').read())
+    if os.path.isfile(RESPACK):
+        h.update(open(RESPACK, 'rb').read())
     return h.hexdigest()[:12]
 
 
@@ -237,9 +265,11 @@ def refresh_ny():
         return False
     fmt = tuple(st['fmt']) if st.get('fmt') else pack_formats(os.path.join(SRV, 'server.jar'))
     install_ny(fmt)
+    install_decor(fmt)
+    set_respack()
     chown()
     st = state()
-    st.update(ny_hash=hv, fmt=list(fmt))
+    st.update(ny_hash=hv, fmt=list(fmt), need_restart=True)   # картини й платівки гра бере лише при старті
     save(st)
     if active():
         try:
@@ -269,18 +299,23 @@ def run_checked(cmd, what):
     return r
 
 
-def build_winter(java, jar, fmt):
-    """«Зимовий світ»: беремо справжні описи біомів цієї версії (генератор даних з server.jar) і робимо суходіл холодним —
-    сніг замість дощу, сніговий покрив і лід на озерах і річках у нових чанках. Океани не чіпаємо."""
+def datagen(java, jar):
+    """Справжні файли даних цієї версії (генератор даних з server.jar): біоми, зачарування, звіти. Повертає теку."""
     work = os.path.join(ROOT, 'gen')
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
-    step('Генерую описи біомів (1–3 хв)…')
+    step('Генерую описи світу цієї версії (1–3 хв)…')
     r = run([java, '-Xmx1G', '-DbundlerMainClass=net.minecraft.data.Main', '-jar', jar, '--server', '--reports', '--output', 'out'],
             900, cwd=work)
-    files = glob.glob(os.path.join(work, 'out', '**', 'worldgen', 'biome', '*.json'), recursive=True)
-    if not files:
+    if not glob.glob(os.path.join(work, 'out', '**', 'worldgen', 'biome', '*.json'), recursive=True):
         _fail('Генератор даних не дав описів біомів:\n' + (r.stdout or '')[-500:])
+    return work
+
+
+def build_winter(work, fmt):
+    """«Зимовий світ»: беремо справжні описи біомів цієї версії і робимо суходіл холодним —
+    сніг замість дощу, сніговий покрив і лід на озерах і річках у нових чанках. Океани не чіпаємо."""
+    files = glob.glob(os.path.join(work, 'out', '**', 'worldgen', 'biome', '*.json'), recursive=True)
     dst = os.path.join(OFF if os.path.isdir(os.path.join(OFF, 'hata_winter')) else PACKS, 'hata_winter')
     shutil.rmtree(dst, ignore_errors=True)
     out = os.path.join(dst, 'data', 'minecraft', 'worldgen', 'biome')
@@ -303,7 +338,37 @@ def build_winter(java, jar, fmt):
     ice = more_ice_caves(work, dst)
     with open(os.path.join(dst, 'pack.mcmeta'), 'w') as f:
         f.write(mcmeta('Хата: зимовий світ — сніг і лід на суходолі (%d біомів)%s' % (n, ', більше льодових печер' if ice else ''), fmt))
-    shutil.rmtree(work, ignore_errors=True)
+    return n
+
+
+# ── зачарування до X ──
+# З 1.21 зачарування — файли даних, тож межу рівня піднімає набір даних, без модів і без нічого в гравців (рівень X гра
+# показує сама). Беремо файли саме цієї версії (готові набори на кшталт BeyondEnchant 26.2 з 26.4 не стартують).
+# Стіл зачарувань сам вище ~V не дасть (вартість рівня росте за формулою) — X збирається книгами в ковадлі, як у звичайній грі.
+ENCHANT_MAX = 10
+ENCHANT_KEEP = {'lure', 'quick_charge'}   # вище ванільного ламаються: риба не клює / арбалет не стріляє
+
+
+def build_enchant(work, fmt):
+    files = glob.glob(os.path.join(work, 'out', '**', 'data', 'minecraft', 'enchantment', '*.json'), recursive=True)
+    on = not os.path.isdir(os.path.join(OFF, 'hata_enchant'))
+    dst = os.path.join(PACKS if on else OFF, 'hata_enchant')
+    shutil.rmtree(dst, ignore_errors=True)
+    out = os.path.join(dst, 'data', 'minecraft', 'enchantment')
+    os.makedirs(out)
+    n = 0
+    for f in files:
+        name = os.path.basename(f)[:-5]
+        with open(f) as fh:
+            e = json.load(fh)
+        if e.get('max_level', 1) <= 1 or name in ENCHANT_KEEP:
+            continue
+        e['max_level'] = ENCHANT_MAX
+        with open(os.path.join(out, name + '.json'), 'w') as fh:
+            json.dump(e, fh, indent=1)
+        n += 1
+    with open(os.path.join(dst, 'pack.mcmeta'), 'w') as fh:
+        fh.write(mcmeta('Хата: зачарування до %d рівня (%d зачарувань)' % (ENCHANT_MAX, n), fmt))
     return n
 
 
@@ -638,13 +703,17 @@ def prepare(version=None, winter=True, xmx=None):
             if os.path.exists(os.path.join(SRV, f)):
                 os.remove(os.path.join(SRV, f))
 
-    step('Новорічний набір даних…')
+    step('Новорічний набір даних, картини й платівки…')
     install_ny(fmt)
+    install_decor(fmt)
     st['fmt'], st['ny_hash'] = list(fmt), ny_hash()
+    work = datagen(java, jar)
     if winter:
-        st['winter_biomes'] = build_winter(java, jar, fmt)
+        st['winter_biomes'] = build_winter(work, fmt)
     elif os.path.isdir(os.path.join(PACKS, 'hata_winter')):
         shutil.rmtree(os.path.join(PACKS, 'hata_winter'))
+    st['enchant'] = build_enchant(work, fmt)
+    shutil.rmtree(work, ignore_errors=True)
 
     step('Налаштування сервера…')
     with open(os.path.join(SRV, 'eula.txt'), 'w') as f:
@@ -654,6 +723,7 @@ def prepare(version=None, winter=True, xmx=None):
     fresh = not os.path.exists(os.path.join(SRV, 'server.properties'))
     upd = {'enable-rcon': 'true', 'rcon.port': str(RCON_PORT), 'rcon.password': st['rcon_pw'], 'server-port': str(PORT)}
     props_write(dict(PROPS, **upd) if fresh else upd)
+    set_respack()
     st.update({'version': version, 'java': java, 'java_major': major, 'jar': launch, 'mods': mods,
                'winter': bool(winter), 'xmx': xmx or st.get('xmx') or default_xmx(), 'installed': int(time.time()),
                'ny': st.get('ny', True), 'backups': st.get('backups', True)})
@@ -1148,6 +1218,17 @@ def upgrade_check(a):
     return out
 
 
+def broken_packs():
+    """Які наші набори даних зламали старт (журнал: «Failed to parse … from pack file/hata_…»)."""
+    try:
+        txt = open(os.path.join(SRV, 'logs', 'latest.log'), errors='replace').read()
+    except OSError:
+        return []
+    if 'Failed to load registries' not in txt and 'Registry loading errors' not in txt and 'Failed to load datapacks' not in txt:
+        return []
+    return sorted({m for m in re.findall(r'pack file/(hata_\w+)', txt) if os.path.isdir(os.path.join(PACKS, m))})
+
+
 def wait_ready(limit=900):
     """Чекає, поки сервер відповість по RCON (перший старт нової версії оновлює світ — це довше)."""
     t0 = time.time()
@@ -1197,7 +1278,23 @@ def upgrade_job(a):
             step('Запускаю сервер %s (перший старт довший — оновлюється світ)…' % version)
             run(['systemctl', 'start', UNIT], 180, check=True)
             if not wait_ready():
-                _fail('Сервер не піднявся за 15 хв — глянь консоль. Копія до оновлення: %s' % bk)
+                bad = broken_packs()
+                if not bad:
+                    _fail('Сервер не піднявся за 15 хв — глянь консоль. Копія до оновлення: %s' % bk)
+                # 26.4+: помилка в будь-якому наборі даних не дає серверу стартувати — вимикаємо наш несумісний набір
+                step('Набори %s несумісні з %s — вимикаю й запускаю без них…' % (', '.join(bad), version))
+                run(['systemctl', 'stop', UNIT], 180)
+                os.makedirs(OFF, exist_ok=True)
+                for n in bad:
+                    shutil.rmtree(os.path.join(OFF, n), ignore_errors=True)
+                    shutil.move(os.path.join(PACKS, n), os.path.join(OFF, n))
+                chown()
+                run(['systemctl', 'start', UNIT], 180, check=True)
+                if not wait_ready():
+                    _fail('Сервер не піднявся навіть без наборів %s. Копія до оновлення: %s' % (', '.join(bad), bk))
+                st = state()
+                st['upgrade']['disabled'] = bad
+                save(st)
             step('Запускаю генерацію наперед…')
             pregen({'what': 'start', 'radius': radius, 'x': chk['regen']['x'], 'z': chk['regen']['z'], 'border': False, 'auto': True})
         JOB.update(state='done', step='Готово: %s, лишилось %d чанків, %d згенеруються заново' % (version, res['keep'], res['drop']))
@@ -1513,6 +1610,23 @@ def maybe_event(t, st):
 DONE = set()
 
 
+HOLIDAYS = {
+    (12, 6, 9, 0): ['title @a times 10 80 20', 'title @a subtitle {text:"Під подушкою — подарунок!",color:"yellow"}',
+                    'title @a title {text:"З днем Святого Миколая!",color:"red",bold:true}',
+                    'execute as @a at @s run loot give @s loot hata:gift',
+                    'execute as @a at @s run playsound minecraft:entity.player.levelup player @s ~ ~ ~ 1 1.5'],
+    (12, 24, 17, 0): ['title @a times 10 100 30', 'title @a subtitle {text:"Зійшла перша зірка — час до куті",color:"yellow"}',
+                      'title @a title {text:"Святвечір ✦",color:"gold",bold:true}',
+                      'execute as @a at @s run particle minecraft:end_rod ~ ~12 ~ 0.3 0.3 0.3 0.02 80 force @s',
+                      'execute as @a at @s run playsound minecraft:block.bell.use master @s ~ ~ ~ 1 1.2',
+                      'tellraw @a {text:"✦ Кутю можна скрафтити: пшениця ×2, мед, мак і миска — або купити в Миколая.",color:"gold"}'],
+    (12, 25, 0, 0): ['title @a times 10 100 30', 'title @a subtitle {text:"Христос народився! — Славімо Його!",color:"yellow"}',
+                     'title @a title {text:"З Різдвом Христовим!",color:"gold",bold:true}',
+                     'execute at @a run function hata:fireworks',
+                     'execute as @a at @s run playsound hata:music_disc.deck_the_halls record @s ~ ~ ~ 1 1'],
+}
+
+
 def tick(now=None):
     """Раз на секунду: відлік і феєрверк опівночі 31.12, нові подарунки щодня о 00:00, копія світу о 05:00."""
     st = state()
@@ -1531,13 +1645,24 @@ def tick(now=None):
             if t.month == 1 and t.day == 1 and t.hour == 0 and t.minute == 0 and key('ny') not in DONE:
                 DONE.add(key('ny'))
                 rcon('title @a times 10 100 30', 'title @a subtitle {text:"Щастя, миру й перемоги!",color:"yellow"}',
-                     'title @a title {text:"З Новим %d роком!",color:"gold",bold:true}' % t.year, 'function hata:ny')
+                     'title @a title {text:"З Новим %d роком!",color:"gold",bold:true}' % t.year, 'function hata:ny',
+                     'execute as @a at @s run playsound hata:music_disc.shchedryk record @s ~ ~ ~ 1 1')
+            for (mo, d, h, mi), cmds in HOLIDAYS.items():               # свята за новим календарем
+                if (t.month, t.day, t.hour, t.minute) == (mo, d, h, mi) and key('hol%d%d' % (mo, d)) not in DONE:
+                    DONE.add(key('hol%d%d' % (mo, d)))
+                    rcon(*cmds)
             if t.hour == 0 and t.minute == 0 and key('gift') not in DONE:
                 DONE.add(key('gift'))
                 rcon('scoreboard players reset * hata.got',
                      'tellraw @a {text:"❄ Під ялинкою нові подарунки — /trigger podarunok",color:"aqua"}')
             if st.get('events', True):
                 maybe_event(t, st)
+        if st.get('need_restart') and t.second == 30 and not (players() or {}).get('online'):
+            st['need_restart'] = False                            # нові картини/платівки — лише після перезапуску,
+            save(st)                                              # тож перезапускаємо, коли нікого нема
+            rcon('save-all flush', timeout=60)
+            run(['systemctl', 'restart', UNIT], 180)
+            return
         if st.get('pending_ops') and t.second % 10 == 0:
             apply_pending_ops()
         if st.get('pregen') and t.second % 30 == 5:
@@ -1589,6 +1714,8 @@ def status(full=True):
     out.update({'active': on, 'version': st['version'], 'mods': st.get('mods') or [], 'fabric': st.get('fabric'),
                 'xmx': st.get('xmx'), 'winter': os.path.isdir(os.path.join(PACKS, 'hata_winter')),
                 'winterBuilt': os.path.isdir(os.path.join(PACKS, 'hata_winter')) or os.path.isdir(os.path.join(OFF, 'hata_winter')),
+                'enchant': os.path.isdir(os.path.join(PACKS, 'hata_enchant')),
+                'enchantBuilt': os.path.isdir(os.path.join(PACKS, 'hata_enchant')) or os.path.isdir(os.path.join(OFF, 'hata_enchant')),
                 'ny': not os.path.isdir(os.path.join(OFF, 'hata_ny')), 'backupsOn': st.get('backups', True),
                 'props': dict({k: p.get(k, '') for k in EDITABLE}, motd=re.sub('\u00a7.', '', p.get('motd', ''))), 'mem': mem_used(),
                 'whitelist': read_list('whitelist.json'), 'ops': read_list('ops.json'), 'pendingOps': st.get('pending_ops') or [],
@@ -1700,6 +1827,20 @@ def handle(a):
             if active():
                 rcon('datapack disable "file/hata_ny"')
             shutil.move(src, dst)
+        return status(False)
+    if op == 'enchant':                  # зачарування — реєстр гри, лише з перезапуском
+        on, src, dst = bool(a.get('on')), os.path.join(PACKS, 'hata_enchant'), os.path.join(OFF, 'hata_enchant')
+        if not (os.path.isdir(src) or os.path.isdir(dst)):
+            _fail('Набір ще не зібрано — натисни «Оновити моди сервера»')
+        was = active()
+        stop_quiet()
+        os.makedirs(OFF, exist_ok=True)
+        if on and os.path.isdir(dst):
+            shutil.move(dst, src)
+        elif not on and os.path.isdir(src):
+            shutil.move(src, dst)
+        if was:
+            run(['systemctl', 'start', UNIT], 120)
         return status(False)
     if op == 'winter':                   # світ генерується при старті — тут лише з перезапуском
         on, src, dst = bool(a.get('on')), os.path.join(PACKS, 'hata_winter'), os.path.join(OFF, 'hata_winter')

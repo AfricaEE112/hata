@@ -1,0 +1,48 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "group": "hata_food",
+ "ingredients": [
+  "minecraft:wheat",
+  "minecraft:wheat",
+  "minecraft:honey_bottle",
+  "minecraft:poppy",
+  "minecraft:bowl"
+ ],
+ "result": {
+  "id": "minecraft:mushroom_stew",
+  "count": 1,
+  "components": {
+   "minecraft:item_name": {
+    "text": "Кутя"
+   },
+   "minecraft:item_model": "hata:kutia",
+   "minecraft:max_stack_size": 16,
+   "minecraft:food": {
+    "nutrition": 10,
+    "saturation": 12.0
+   },
+   "minecraft:consumable": {
+    "consume_seconds": 2.0,
+    "animation": "eat",
+    "sound": "minecraft:entity.generic.eat",
+    "has_consume_particles": true,
+    "on_consume_effects": [
+     {
+      "type": "minecraft:apply_effects",
+      "effects": [
+       {
+        "id": "minecraft:regeneration",
+        "duration": 200,
+        "amplifier": 0
+       }
+      ]
+     }
+    ]
+   },
+   "minecraft:custom_data": {
+    "hata": "kutia"
+   }
+  }
+ }
+}

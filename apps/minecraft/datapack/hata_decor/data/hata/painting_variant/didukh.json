@@ -1,0 +1,13 @@
+{
+ "asset_id": "hata:didukh",
+ "width": 1,
+ "height": 2,
+ "title": {
+  "text": "Дідух",
+  "color": "yellow"
+ },
+ "author": {
+  "text": "Хата",
+  "color": "gray"
+ }
+}

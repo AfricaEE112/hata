@@ -1,0 +1,34 @@
+{
+ "music_disc.shchedryk": {
+  "sounds": [
+   {
+    "name": "hata:records/shchedryk",
+    "stream": true
+   }
+  ]
+ },
+ "music_disc.jingle_bells": {
+  "sounds": [
+   {
+    "name": "hata:records/jingle_bells",
+    "stream": true
+   }
+  ]
+ },
+ "music_disc.deck_the_halls": {
+  "sounds": [
+   {
+    "name": "hata:records/deck_the_halls",
+    "stream": true
+   }
+  ]
+ },
+ "music_disc.we_wish_you": {
+  "sounds": [
+   {
+    "name": "hata:records/we_wish_you",
+    "stream": true
+   }
+  ]
+ }
+}
