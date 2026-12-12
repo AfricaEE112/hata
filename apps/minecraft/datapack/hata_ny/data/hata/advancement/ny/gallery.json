@@ -1,0 +1,101 @@
+{
+ "display": {
+  "icon": {
+   "id": "minecraft:painting",
+   "components": {
+    "minecraft:painting/variant": "hata:tree"
+   }
+  },
+  "title": {
+   "text": "Новорічна галерея"
+  },
+  "description": {
+   "text": "Збери гірлянду, ялинку, вінок, «З Новим роком!», сніговика й Миколая"
+  },
+  "frame": "goal",
+  "show_toast": true,
+  "announce_to_chat": true,
+  "hidden": false
+ },
+ "criteria": {
+  "garland_long": {
+   "trigger": "minecraft:inventory_changed",
+   "conditions": {
+    "items": [
+     {
+      "items": "minecraft:painting",
+      "components": {
+       "minecraft:painting/variant": "hata:garland_long"
+      }
+     }
+    ]
+   }
+  },
+  "tree": {
+   "trigger": "minecraft:inventory_changed",
+   "conditions": {
+    "items": [
+     {
+      "items": "minecraft:painting",
+      "components": {
+       "minecraft:painting/variant": "hata:tree"
+      }
+     }
+    ]
+   }
+  },
+  "wreath": {
+   "trigger": "minecraft:inventory_changed",
+   "conditions": {
+    "items": [
+     {
+      "items": "minecraft:painting",
+      "components": {
+       "minecraft:painting/variant": "hata:wreath"
+      }
+     }
+    ]
+   }
+  },
+  "happy_new_year": {
+   "trigger": "minecraft:inventory_changed",
+   "conditions": {
+    "items": [
+     {
+      "items": "minecraft:painting",
+      "components": {
+       "minecraft:painting/variant": "hata:happy_new_year"
+      }
+     }
+    ]
+   }
+  },
+  "snowman": {
+   "trigger": "minecraft:inventory_changed",
+   "conditions": {
+    "items": [
+     {
+      "items": "minecraft:painting",
+      "components": {
+       "minecraft:painting/variant": "hata:snowman"
+      }
+     }
+    ]
+   }
+  },
+  "mykolai": {
+   "trigger": "minecraft:inventory_changed",
+   "conditions": {
+    "items": [
+     {
+      "items": "minecraft:painting",
+      "components": {
+       "minecraft:painting/variant": "hata:mykolai"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "parent": "hata:ny/garland"
+}

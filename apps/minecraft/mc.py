@@ -1583,6 +1583,23 @@ def maybe_event(t, st):
 DONE = set()
 
 
+HOLIDAYS = {
+    (12, 6, 9, 0): ['title @a times 10 80 20', 'title @a subtitle {text:"Під подушкою — подарунок!",color:"yellow"}',
+                    'title @a title {text:"З днем Святого Миколая!",color:"red",bold:true}',
+                    'execute as @a at @s run loot give @s loot hata:gift',
+                    'execute as @a at @s run playsound minecraft:entity.player.levelup player @s ~ ~ ~ 1 1.5'],
+    (12, 24, 17, 0): ['title @a times 10 100 30', 'title @a subtitle {text:"Зійшла перша зірка — час до куті",color:"yellow"}',
+                      'title @a title {text:"Святвечір ✦",color:"gold",bold:true}',
+                      'execute as @a at @s run particle minecraft:end_rod ~ ~12 ~ 0.3 0.3 0.3 0.02 80 force @s',
+                      'execute as @a at @s run playsound minecraft:block.bell.use master @s ~ ~ ~ 1 1.2',
+                      'tellraw @a {text:"✦ Кутю можна скрафтити: пшениця ×2, мед, мак і миска — або купити в Миколая.",color:"gold"}'],
+    (12, 25, 0, 0): ['title @a times 10 100 30', 'title @a subtitle {text:"Христос народився! — Славімо Його!",color:"yellow"}',
+                     'title @a title {text:"З Різдвом Христовим!",color:"gold",bold:true}',
+                     'execute at @a run function hata:fireworks',
+                     'execute as @a at @s run playsound hata:music_disc.deck_the_halls record @s ~ ~ ~ 1 1'],
+}
+
+
 def tick(now=None):
     """Раз на секунду: відлік і феєрверк опівночі 31.12, нові подарунки щодня о 00:00, копія світу о 05:00."""
     st = state()
@@ -1603,6 +1620,10 @@ def tick(now=None):
                 rcon('title @a times 10 100 30', 'title @a subtitle {text:"Щастя, миру й перемоги!",color:"yellow"}',
                      'title @a title {text:"З Новим %d роком!",color:"gold",bold:true}' % t.year, 'function hata:ny',
                      'execute as @a at @s run playsound hata:music_disc.shchedryk record @s ~ ~ ~ 1 1')
+            for (mo, d, h, mi), cmds in HOLIDAYS.items():               # свята за новим календарем
+                if (t.month, t.day, t.hour, t.minute) == (mo, d, h, mi) and key('hol%d%d' % (mo, d)) not in DONE:
+                    DONE.add(key('hol%d%d' % (mo, d)))
+                    rcon(*cmds)
             if t.hour == 0 and t.minute == 0 and key('gift') not in DONE:
                 DONE.add(key('gift'))
                 rcon('scoreboard players reset * hata.got',

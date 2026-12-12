@@ -1,0 +1,35 @@
+{
+ "display": {
+  "icon": {
+   "id": "minecraft:emerald",
+   "components": {}
+  },
+  "title": {
+   "text": "Чемна дитина"
+  },
+  "description": {
+   "text": "Поторгуйся зі Святим Миколаєм"
+  },
+  "frame": "task",
+  "show_toast": true,
+  "announce_to_chat": true,
+  "hidden": false
+ },
+ "criteria": {
+  "t": {
+   "trigger": "minecraft:villager_trade",
+   "conditions": {
+    "villager": [
+     {
+      "condition": "minecraft:entity_properties",
+      "entity": "this",
+      "predicate": {
+       "nbt": "{Tags:[\"hata.santa\"]}"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "parent": "hata:ny/gift"
+}

@@ -1,0 +1,29 @@
+{
+ "display": {
+  "icon": {
+   "id": "minecraft:bundle",
+   "components": {
+    "minecraft:item_model": "hata:gift_box"
+   }
+  },
+  "title": {
+   "text": "Від щирого серця"
+  },
+  "description": {
+   "text": "Зроби подарункову коробку для друга"
+  },
+  "frame": "task",
+  "show_toast": true,
+  "announce_to_chat": true,
+  "hidden": false
+ },
+ "criteria": {
+  "c": {
+   "trigger": "minecraft:recipe_crafted",
+   "conditions": {
+    "recipe_id": "hata:gift_box"
+   }
+  }
+ },
+ "parent": "hata:ny/gift"
+}

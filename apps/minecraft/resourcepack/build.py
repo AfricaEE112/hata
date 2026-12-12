@@ -43,6 +43,101 @@ def painting_item(k):
     return {'id': 'minecraft:painting', 'count': 1, 'components': {'minecraft:painting/variant': 'hata:' + k}}
 
 
+def food_item(k):
+    name, base, fn, nut, sat, secs, anim, effects, extra = art.FOODS[k]
+    return {'id': base, 'count': 1, 'components': {
+        'minecraft:item_name': {'text': name}, 'minecraft:item_model': 'hata:' + k, 'minecraft:max_stack_size': 16,
+        'minecraft:food': {'nutrition': nut, 'saturation': sat},
+        'minecraft:consumable': {'consume_seconds': secs, 'animation': anim,
+                                 'sound': 'minecraft:entity.generic.' + ('drink' if anim == 'drink' else 'eat'),
+                                 'has_consume_particles': anim == 'eat', 'on_consume_effects': effects},
+        'minecraft:custom_data': {'hata': k}}}
+
+
+def gift_box_item():
+    return {'id': 'minecraft:bundle', 'count': 1, 'components': {
+        'minecraft:item_name': {'text': 'Подарункова коробка'}, 'minecraft:item_model': 'hata:gift_box',
+        'minecraft:custom_data': {'hata': 'gift_box'}}}
+
+
+def item_tex(k, im):
+    im.save(os.path.join(PACK, 'assets', 'hata', 'textures', 'item', k + '.png'))
+    jw(os.path.join(PACK, 'assets', 'hata', 'items', k + '.json'), {'model': {'type': 'minecraft:model', 'model': 'hata:item/' + k}})
+    jw(os.path.join(PACK, 'assets', 'hata', 'models', 'item', k + '.json'),
+       {'parent': 'minecraft:item/generated', 'textures': {'layer0': 'hata:item/' + k}})
+
+
+def has(item):
+    """Критерій «є в інвентарі» для предмета з нашими компонентами."""
+    pred = {'items': item['id']}
+    c = item['components']
+    if 'minecraft:custom_data' in c:
+        pred['predicates'] = {'minecraft:custom_data': c['minecraft:custom_data']}
+    else:
+        pred['components'] = {k: v for k, v in c.items() if k in ('minecraft:jukebox_playable', 'minecraft:painting/variant')}
+    return {'trigger': 'minecraft:inventory_changed', 'conditions': {'items': [pred]}}
+
+
+def ate(k):
+    return {'trigger': 'minecraft:consume_item', 'conditions': {'item': {'items': art.FOODS[k][1],
+                                                                          'predicates': {'minecraft:custom_data': {'hata': k}}}}}
+
+
+def advancements():
+    """Вкладка досягнень «Новий рік на Хаті» (у новорічному наборі: вимкнеш після свят — вкладка зникне, а прогрес лишиться)."""
+    base = os.path.join(NY, 'data', 'hata', 'advancement', 'ny')
+    shutil.rmtree(base, ignore_errors=True)
+    box = gift_box_item()
+
+    def adv(k, parent, icon, title, desc, criteria, frame='task', req=None, hidden=False):
+        a = {'display': {'icon': {'id': icon['id'], 'components': {x: y for x, y in icon.get('components', {}).items()
+                                                                   if x in ('minecraft:item_model', 'minecraft:painting/variant')}},
+                         'title': {'text': title}, 'description': {'text': desc}, 'frame': frame,
+                         'show_toast': True, 'announce_to_chat': k != 'root', 'hidden': hidden},
+             'criteria': criteria}
+        if parent:
+            a['parent'] = 'hata:ny/' + parent
+        else:
+            a['display']['background'] = 'hata:gui/advancements/backgrounds/snow'
+            a['display']['show_toast'] = False
+        if req:
+            a['requirements'] = req
+        jw(os.path.join(base, k + '.json'), a)
+
+    manual = {'m': {'trigger': 'minecraft:impossible'}}           # видає Хата/функція командою advancement grant
+    adv('root', None, box, 'Новий рік на Хаті', 'Свято, сніг і подарунки', {'t': {'trigger': 'minecraft:tick'}})
+    adv('gift', 'root', box, 'Під ялинкою', 'Забери щоденний подарунок: /trigger podarunok', manual)
+    adv('garland', 'root', painting_item('garland_long'), 'Хай світить!', 'Скрафти гірлянду з картини',
+        {k: has(painting_item(k)) for k in ('garland_small', 'garland', 'garland_long')},
+        req=[['garland_small', 'garland', 'garland_long']])
+    adv('gallery', 'garland', painting_item('tree'), 'Новорічна галерея',
+        'Збери гірлянду, ялинку, вінок, «З Новим роком!», сніговика й Миколая',
+        {k: has(painting_item(k)) for k in ('garland_long', 'tree', 'wreath', 'happy_new_year', 'snowman', 'mykolai')}, frame='goal')
+    adv('shchedryk', 'root', disc_item('shchedryk'), 'Щедрик-щедрик', 'Постав «Щедрика» в програвач',
+        {'p': {'trigger': 'minecraft:item_used_on_block', 'conditions': {'location': [
+            {'condition': 'minecraft:location_check', 'predicate': {'block': {'blocks': 'minecraft:jukebox'}}},
+            {'condition': 'minecraft:match_tool', 'predicate': {'items': 'minecraft:music_disc_cat',
+                                                                 'components': {'minecraft:jukebox_playable': 'hata:shchedryk'}}}]}}})
+    adv('dj', 'shchedryk', disc_item('jingle_bells'), 'Новорічний діджей', 'Збери всі чотири новорічні платівки',
+        {k: has(disc_item(k)) for k in art.DISCS}, frame='goal')
+    adv('kutia', 'root', food_item('kutia'), 'Святвечір', 'Скуштуй кутю', {'e': ate('kutia')})
+    adv('feast', 'kutia', food_item('olivie'), 'Святковий стіл', "Скуштуй кутю, олів'є, мандаринку, узвар і какао",
+        {k: ate(k) for k in art.FOODS}, frame='goal')
+    adv('cocoa', 'kutia', food_item('cocoa'), 'Зігрівся', 'Випий гаряче какао — воно знімає замерзання', {'e': ate('cocoa')})
+    adv('box', 'gift', box, 'Від щирого серця', 'Зроби подарункову коробку для друга',
+        {'c': {'trigger': 'minecraft:recipe_crafted', 'conditions': {'recipe_id': 'hata:gift_box'}}})
+    adv('santa', 'gift', {'id': 'minecraft:emerald'}, 'Чемна дитина', 'Поторгуйся зі Святим Миколаєм',
+        {'t': {'trigger': 'minecraft:villager_trade', 'conditions': {'villager': [
+            {'condition': 'minecraft:entity_properties', 'entity': 'this', 'predicate': {'nbt': '{Tags:["hata.santa"]}'}}]}}})
+    adv('grinch', 'root', {'id': 'minecraft:leather_helmet'}, 'Хто вкрав Різдво?', 'Перемож Грінча',
+        {'k': {'trigger': 'minecraft:player_killed_entity', 'conditions': {'entity': [
+            {'condition': 'minecraft:entity_properties', 'entity': 'this', 'predicate': {'nbt': '{Tags:["hata.grinch"]}'}}]}}},
+        frame='challenge')
+    adv('snowballs', 'root', {'id': 'minecraft:snowball'}, 'Сніжкова війна', 'Кинь 100 сніжок', manual)
+    adv('new_year', 'root', {'id': 'minecraft:firework_rocket'}, 'З Новим роком!', 'Зустрінь Новий рік на сервері опівночі',
+        manual, frame='challenge')
+
+
 def main():
     for d in (DECOR, PACK):
         shutil.rmtree(d, ignore_errors=True)
@@ -91,6 +186,21 @@ def main():
     jw(os.path.join(DECOR, 'data', 'hata', 'loot_table', 'painting.json'), {'type': 'minecraft:command', 'pools': [{'rolls': 1, 'entries': [
         {'type': 'minecraft:item', 'name': 'minecraft:painting', 'functions': [
             {'function': 'minecraft:set_components', 'components': painting_item(k)['components']}]} for k in art.PAINTINGS]}]})
+
+    # святкова їжа й подарункова коробка: звичайні предмети гри з нашими властивостями й виглядом
+    for k, (name, base, fn, nut, sat, secs, anim, effects, extra) in art.FOODS.items():
+        item_tex(k, fn())
+        jw(os.path.join(DECOR, 'data', 'hata', 'recipe', 'food_' + k + '.json'), {
+            'type': 'minecraft:crafting_shapeless', 'category': 'misc', 'group': 'hata_food',
+            'ingredients': extra, 'result': food_item(k)})
+    item_tex('gift_box', art.gift_box())
+    jw(os.path.join(DECOR, 'data', 'hata', 'recipe', 'gift_box.json'), {
+        'type': 'minecraft:crafting_shapeless', 'category': 'misc',
+        'ingredients': ['minecraft:paper', 'minecraft:paper', 'minecraft:red_dye', 'minecraft:string'], 'result': gift_box_item()})
+    bg = os.path.join(tex, 'gui', 'advancements', 'backgrounds')
+    os.makedirs(bg)
+    art.adv_bg().save(os.path.join(bg, 'snow.png'))
+    advancements()
 
     jw(os.path.join(PACK, 'pack.mcmeta'), {'pack': {
         'description': 'Хата ❄ — новорічні картини й платівки',

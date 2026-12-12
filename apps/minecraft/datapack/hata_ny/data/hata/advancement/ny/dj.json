@@ -1,0 +1,75 @@
+{
+ "display": {
+  "icon": {
+   "id": "minecraft:music_disc_cat",
+   "components": {
+    "minecraft:item_model": "hata:disc_jingle_bells"
+   }
+  },
+  "title": {
+   "text": "Новорічний діджей"
+  },
+  "description": {
+   "text": "Збери всі чотири новорічні платівки"
+  },
+  "frame": "goal",
+  "show_toast": true,
+  "announce_to_chat": true,
+  "hidden": false
+ },
+ "criteria": {
+  "shchedryk": {
+   "trigger": "minecraft:inventory_changed",
+   "conditions": {
+    "items": [
+     {
+      "items": "minecraft:music_disc_cat",
+      "components": {
+       "minecraft:jukebox_playable": "hata:shchedryk"
+      }
+     }
+    ]
+   }
+  },
+  "jingle_bells": {
+   "trigger": "minecraft:inventory_changed",
+   "conditions": {
+    "items": [
+     {
+      "items": "minecraft:music_disc_cat",
+      "components": {
+       "minecraft:jukebox_playable": "hata:jingle_bells"
+      }
+     }
+    ]
+   }
+  },
+  "deck_the_halls": {
+   "trigger": "minecraft:inventory_changed",
+   "conditions": {
+    "items": [
+     {
+      "items": "minecraft:music_disc_cat",
+      "components": {
+       "minecraft:jukebox_playable": "hata:deck_the_halls"
+      }
+     }
+    ]
+   }
+  },
+  "we_wish_you": {
+   "trigger": "minecraft:inventory_changed",
+   "conditions": {
+    "items": [
+     {
+      "items": "minecraft:music_disc_cat",
+      "components": {
+       "minecraft:jukebox_playable": "hata:we_wish_you"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "parent": "hata:ny/shchedryk"
+}

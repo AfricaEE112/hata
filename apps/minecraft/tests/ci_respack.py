@@ -73,5 +73,10 @@ for fn in sorted(os.listdir(os.path.join(dp, 'recipe'))):
     tx = m['textures']['layer0'].split(':')
     im = Image.open(io.BytesIO(z.read('assets/%s/textures/%s.png' % (tx[0], tx[1]))))
     check('платівка %s: предмет → модель → текстура 16×16' % k, im.size == (16, 16) and im.mode == 'RGBA')
+van = json.loads(cz.read('data/minecraft/advancement/story/root.json'))['display'].get('background', '')
+check('тло досягнень задано так само, як у грі (%s)' % van, van.startswith('minecraft:gui/') or van.startswith('minecraft:block/'))
+ours = json.load(open(os.path.join(MC, 'datapack', 'hata_ny', 'data', 'hata', 'advancement', 'ny', 'root.json')))['display']['background']
+ns, path = ours.split(':')
+check('тло досягнень є в ресурспаку', 'assets/%s/textures/%s.png' % (ns, path) in zn, ours)
 print('\nПІДСУМОК:', 'усе добре' if not FAILS else 'не пройшло: ' + ', '.join(FAILS))
 sys.exit(1 if FAILS else 0)

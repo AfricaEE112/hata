@@ -159,6 +159,8 @@ o8 = r('data get entity @e[type=minecraft:wandering_trader,tag=hata.santa,limit=
 o12 = r('data get entity @e[type=minecraft:wandering_trader,tag=hata.santa,limit=1] Offers.Recipes[11].sell.components')
 check('Миколай: новорічні платівки', 'hata:shchedryk' in o8, o8[:200])
 check('Миколай: гірлянди-картини', 'hata:garland_long' in o12, o12[:200])
+o17 = r('data get entity @e[type=minecraft:wandering_trader,tag=hata.santa,limit=1] Offers.Recipes[16].sell.components')
+check('Миколай: какао знімає замерзання 26.4', 'freezing' in o17, o17[:300])
 check('Миколай не зникає', 'passed' in r('execute if entity @e[type=minecraft:wandering_trader,tag=hata.santa,nbt={DespawnDelay:0}]').lower())
 r('execute positioned 8 100 8 run function hata:santa')
 time.sleep(1)

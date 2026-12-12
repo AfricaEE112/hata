@@ -483,3 +483,127 @@ DISCS = {   # назва: (опис для підказки, наліпка, а�
     'deck_the_halls': ('Deck the Halls', (40, 160, 80), RED2, 'minecraft:sweet_berries'),
     'we_wish_you': ('We Wish You a Merry Christmas', GOLD, RED, 'minecraft:cookie'),
 }
+
+
+def _icon(draw):
+    im = Image.new('RGBA', (16, 16), (0, 0, 0, 0))
+
+    def px(x, y, c):
+        if 0 <= x < 16 and 0 <= y < 16:
+            im.putpixel((int(x), int(y)), tuple(c) + (255,))
+    draw(px)
+    return im
+
+
+def _disk(px, cx, cy, r, c, c2=None, hl=None):
+    for y in range(16):
+        for x in range(16):
+            d = math.hypot(x - cx, y - cy)
+            if d <= r:
+                px(x, y, c2 if c2 and (x - cx) + (y - cy) > r * 0.6 else c)
+    if hl:
+        px(cx - r * 0.45, cy - r * 0.45, hl)
+
+
+def _bowl(px, food):
+    for x in range(2, 14):
+        px(x, 9, (120, 80, 40))
+    for y, (a, b) in enumerate(((2, 13), (3, 12), (4, 11), (5, 10)), 10):
+        for x in range(a, b + 1):
+            px(x, y, (140, 94, 50) if y < 12 else (110, 72, 36))
+    for x in range(3, 13):
+        px(x, 8, food[x % len(food)])
+    for x in range(5, 11):
+        px(x, 7, food[(x + 2) % len(food)])
+
+
+def mandarin():
+    return _icon(lambda px: (_disk(px, 7.5, 9, 5.5, (255, 140, 20), (225, 105, 10), (255, 200, 120)),
+                             [px(x, y, (40, 140, 50)) for x, y in ((8, 3), (9, 2), (10, 2), (9, 3), (7, 4))],
+                             px(7, 3, (90, 60, 30))))
+
+
+def kutia():   # пшениця, мак, мед
+    return _icon(lambda px: (_bowl(px, [(230, 200, 120), (40, 30, 40), (240, 210, 140), (200, 160, 70)]),
+                             px(7, 6, (250, 190, 40)), px(8, 6, (250, 190, 40))))
+
+
+def olivie():
+    return _icon(lambda px: _bowl(px, [(250, 240, 200), (230, 120, 40), (90, 170, 60), (250, 230, 120), (240, 235, 220)]))
+
+
+def uzvar():   # сушені фрукти в пляшці
+    def d(px):
+        for y in range(4, 15):
+            w = 1 if y < 7 else 3 if y in (7, 14) else 4
+            for x in range(8 - w, 8 + w):
+                px(x, y, (170, 90, 30) if y > 7 else (200, 220, 230))
+        for y in range(2, 4):
+            px(7, y, (120, 80, 40))
+            px(8, y, (120, 80, 40))
+        for x, y in ((6, 10), (9, 12), (7, 13), (9, 9)):
+            px(x, y, (110, 40, 30))
+        px(5, 8, (230, 230, 240))
+    return _icon(d)
+
+
+def cocoa():   # горнятко з маршмелоу
+    def d(px):
+        for y in range(6, 14):
+            for x in range(3, 11):
+                px(x, y, RED if y not in (8, 9) else SNOW)
+        for x in range(4, 10):
+            px(x, 6, (100, 55, 25))
+        px(5, 5, SNOW)
+        px(8, 5, SNOW)
+        px(6, 5, (240, 220, 230))
+        for y in range(8, 12):
+            px(11, y, RED)
+            px(12, y, RED)
+        px(11, 9, (0, 0, 0))
+        for x, y in ((5, 3), (6, 2), (8, 3), (9, 1)):
+            px(x, y, (220, 220, 230))
+    return _icon(d)
+
+
+def gift_box():
+    def d(px):
+        for y in range(5, 15):
+            for x in range(2, 14):
+                px(x, y, RED if y > 6 else (240, 60, 60))
+        for y in range(5, 15):
+            px(7, y, GOLD)
+            px(8, y, GOLD)
+        for x in range(2, 14):
+            px(x, 9, GOLD)
+        for x, y in ((5, 3), (6, 4), (4, 4), (10, 3), (9, 4), (11, 4), (7, 4), (8, 4)):
+            px(x, y, GOLD2)
+    return _icon(d)
+
+
+def adv_bg():
+    """Тло вкладки досягнень: сніг з блискітками."""
+    r = random.Random(7)
+    im = Image.new('RGB', (16, 16), SNOW)
+    for _ in range(18):
+        im.putpixel((r.randrange(16), r.randrange(16)), SNOW2 if r.random() < 0.8 else (210, 230, 255))
+    return im
+
+
+# Святкова їжа: (назва, база, текстура, ситість, насичення, тривалість, анімація, ефекти, рецепт)
+FOODS = {
+    'mandarin': ('Мандаринка', 'minecraft:apple', mandarin, 4, 2.4, 1.0, 'eat', [], ['minecraft:apple', 'minecraft:orange_dye']),
+    'kutia': ('Кутя', 'minecraft:mushroom_stew', kutia, 10, 12.0, 2.0, 'eat',
+              [{'type': 'minecraft:apply_effects', 'effects': [{'id': 'minecraft:regeneration', 'duration': 200, 'amplifier': 0}]}],
+              ['minecraft:wheat', 'minecraft:wheat', 'minecraft:honey_bottle', 'minecraft:poppy', 'minecraft:bowl']),
+    'olivie': ("Олів'є", 'minecraft:mushroom_stew', olivie, 10, 10.0, 2.0, 'eat',
+               [{'type': 'minecraft:apply_effects', 'effects': [{'id': 'minecraft:absorption', 'duration': 1200, 'amplifier': 0}]}],
+               ['minecraft:potato', 'minecraft:carrot', 'minecraft:egg', 'minecraft:bowl']),
+    'uzvar': ('Узвар', 'minecraft:honey_bottle', uzvar, 4, 4.0, 1.6, 'drink',
+              [{'type': 'minecraft:apply_effects', 'effects': [{'id': 'minecraft:speed', 'duration': 2400, 'amplifier': 0}]}],
+              ['minecraft:apple', 'minecraft:sweet_berries', 'minecraft:glass_bottle']),
+    'cocoa': ('Гаряче какао', 'minecraft:mushroom_stew', cocoa, 6, 6.0, 1.6, 'drink',
+              [{'type': 'minecraft:remove_effects', 'effects': 'minecraft:freezing'},
+               {'type': 'minecraft:apply_effects', 'effects': [{'id': 'minecraft:regeneration', 'duration': 100, 'amplifier': 0}]}],
+              ['minecraft:cocoa_beans', 'minecraft:milk_bucket', 'minecraft:sugar', 'minecraft:bowl']),
+}

@@ -1,0 +1,88 @@
+{
+ "display": {
+  "icon": {
+   "id": "minecraft:mushroom_stew",
+   "components": {
+    "minecraft:item_model": "hata:olivie"
+   }
+  },
+  "title": {
+   "text": "Святковий стіл"
+  },
+  "description": {
+   "text": "Скуштуй кутю, олів'є, мандаринку, узвар і какао"
+  },
+  "frame": "goal",
+  "show_toast": true,
+  "announce_to_chat": true,
+  "hidden": false
+ },
+ "criteria": {
+  "mandarin": {
+   "trigger": "minecraft:consume_item",
+   "conditions": {
+    "item": {
+     "items": "minecraft:apple",
+     "predicates": {
+      "minecraft:custom_data": {
+       "hata": "mandarin"
+      }
+     }
+    }
+   }
+  },
+  "kutia": {
+   "trigger": "minecraft:consume_item",
+   "conditions": {
+    "item": {
+     "items": "minecraft:mushroom_stew",
+     "predicates": {
+      "minecraft:custom_data": {
+       "hata": "kutia"
+      }
+     }
+    }
+   }
+  },
+  "olivie": {
+   "trigger": "minecraft:consume_item",
+   "conditions": {
+    "item": {
+     "items": "minecraft:mushroom_stew",
+     "predicates": {
+      "minecraft:custom_data": {
+       "hata": "olivie"
+      }
+     }
+    }
+   }
+  },
+  "uzvar": {
+   "trigger": "minecraft:consume_item",
+   "conditions": {
+    "item": {
+     "items": "minecraft:honey_bottle",
+     "predicates": {
+      "minecraft:custom_data": {
+       "hata": "uzvar"
+      }
+     }
+    }
+   }
+  },
+  "cocoa": {
+   "trigger": "minecraft:consume_item",
+   "conditions": {
+    "item": {
+     "items": "minecraft:mushroom_stew",
+     "predicates": {
+      "minecraft:custom_data": {
+       "hata": "cocoa"
+      }
+     }
+    }
+   }
+  }
+ },
+ "parent": "hata:ny/kutia"
+}

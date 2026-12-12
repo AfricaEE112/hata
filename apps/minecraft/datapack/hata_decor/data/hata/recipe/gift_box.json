@@ -1,0 +1,23 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  "minecraft:paper",
+  "minecraft:paper",
+  "minecraft:red_dye",
+  "minecraft:string"
+ ],
+ "result": {
+  "id": "minecraft:bundle",
+  "count": 1,
+  "components": {
+   "minecraft:item_name": {
+    "text": "Подарункова коробка"
+   },
+   "minecraft:item_model": "hata:gift_box",
+   "minecraft:custom_data": {
+    "hata": "gift_box"
+   }
+  }
+ }
+}
