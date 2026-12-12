@@ -172,7 +172,7 @@ def demo_mc(req):
     if op == 'upgrade':
         if req.get('confirm') != 'ОНОВИТИ':
             return {'ok': False, 'error': 'Підтверди словом ОНОВИТИ'}
-        m.update(version=req.get('version'), upgrade={'from': m.get('version'), 'to': req.get('version'), 'backup': 'world-20261212-2130-before-26.4',
+        m.update(version=req.get('version'), upgrade={'from': m.get('version'), 'to': req.get('version'), 'backup': 'world-20261212-2130-upgrade-26.4',
                  'keep': [req.get('x1'), req.get('z1'), req.get('x2'), req.get('z2')], 'kept': 1444, 'dropped': 98765, 'radius': req.get('radius'),
                  'at': int(time.time())}, pg={'radius': req.get('radius'), 'auto': True, 'at': time.time()})
         return dict(m, ok=True)

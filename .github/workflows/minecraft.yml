@@ -4,6 +4,11 @@ on:
   push:
     paths: ['apps/minecraft/**', '.github/workflows/minecraft.yml', 'core/systemd/hata-mc.service']
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версія Minecraft (порожньо — з pack.json). Перевірка перед переходом на нову.'
+        required: false
+        default: ''
 
 jobs:
   server:
@@ -19,6 +24,7 @@ jobs:
         env:
           HATA_MC_ROOT: ${{ runner.temp }}/mc
           HATA_MC_NOSYS: '1'
+          HATA_MC_VERSION: ${{ inputs.version }}
         run: HATA_MC_JAVA="$JAVA_HOME/bin/java" python3 apps/minecraft/tests/ci_server.py
       - name: Сервер під справжньою службою systemd (пісочниця hata-mc.service)
         env:

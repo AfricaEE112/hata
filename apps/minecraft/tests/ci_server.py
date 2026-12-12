@@ -20,7 +20,7 @@ def check(name, ok, info=''):
         FAILS.append(name)
 
 
-st = mc.prepare(winter=True)
+st = mc.prepare(os.environ.get('HATA_MC_VERSION') or None, winter=True)   # типово — версія з pack.json
 print('версія', st['version'], 'java', st['java_major'], 'моди', st['mods'], 'біомів зимових', st.get('winter_biomes'))
 check('зимовий світ зібрано', (st.get('winter_biomes') or 0) > 20, str(st.get('winter_biomes')))
 mc.props_write({'level-seed': '12345', 'white-list': 'false'})

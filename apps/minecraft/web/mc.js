@@ -204,7 +204,7 @@ function mcLive() {
         : '<span style="color:var(--yel)">Увімкнено без захисту паролем — будь-хто може зайти під чужим ніком, зокрема адміна. Тримай список гравців увімкненим.</span>'}</small></span></label>`;
   const bk = s.backups || [];
   const bkLabel = n => n.replace(/^world-|\.tar\.gz$/g, '').replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/, '$3.$2.$1 $4:$5')
-    .replace('-before-restore', ' · перед відновленням').replace('-old', ' · старий світ');
+    .replace('-before-restore', ' · перед відновленням').replace(/-upgrade-(.+)/, ' · перед переходом на $1').replace('-old', ' · старий світ');
   if ($('#mcBk')) $('#mcBk').innerHTML = (bk.length ? bk.map(b => `<div class="row"><div class="l"><b>${esc(bkLabel(b.name))}</b><small>${b.snap ? 'знімок' : mcBytes(b.size)} · ${esc(mcAgo(b.at))}</small></div>
       <button class="btn ghost" data-mcrest="${esc(b.name)}">Відновити</button></div>`).join('')
       : '<p class="note" style="margin:0">Копій ще немає.</p>') +

@@ -812,10 +812,15 @@ def backup_now(tag=''):
                 rcon('save-on')
             except Exception:
                 pass
-    keep = 0
+    keep, kept_up = 0, 0
     for old in backups():
-        keep += 1
-        if keep > KEEP_BK:
+        if '-upgrade-' in old['name']:      # світ до переходу на нову версію не витісняють щоденні копії (лишаємо 2 останні)
+            kept_up += 1
+            if kept_up <= 2:
+                continue
+        else:
+            keep += 1
+        if keep > KEEP_BK or kept_up > 2:
             p = os.path.join(BK, old['name'])
             shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
     if not NOSYS:
@@ -1134,7 +1139,7 @@ def upgrade_job(a):
         st = state()
         winter = os.path.isdir(os.path.join(PACKS, 'hata_winter')) or os.path.isdir(os.path.join(OFF, 'hata_winter'))
         step('Копія світу перед оновленням…')
-        bk = backup_now('-before-' + version)
+        bk = backup_now('-upgrade-' + version)
         stop_quiet()
         prepare(version, winter, st.get('xmx'))
         if st.get('fabric') and len(state().get('mods') or []) < len(MODS):
