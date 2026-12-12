@@ -303,7 +303,9 @@ function mcUpgHtml(w, r) {
     <p class="note" style="margin:10px 0 6px">Після оновлення згенерувати наперед:</p>
     <div class="seg" id="mcUpSize" role="radiogroup" aria-label="Розмір генерації">${MC_SIZES.map(([v, l]) => `<button type="button" data-r="${v}" class="${v === u.radius ? 'on' : ''}" aria-pressed="${v === u.radius}">${l}</button>`).join('')}</div>
     ${c ? `<p class="note">${esc(c.from || '?')} → <b>${esc(c.to)}</b> · ${c.missing.length ? `<span style="color:var(--red)">ще нема під ${esc(c.to)}: ${esc(c.missing.join(', '))} — зачекай кілька днів</span>`
-      : c.fabric ? '<span style="color:var(--grn)">усі моди вже є</span>' : '<span style="color:var(--red)">ще нема Fabric під цю версію</span>'}
+      : !c.fabric ? '<span style="color:var(--red)">ще нема Fabric під цю версію</span>'
+      : c.optionalMissing && c.optionalMissing.length ? `<span style="color:var(--yel)">можна; поки без ${esc(c.optionalMissing.join(', '))} — підтягне «Оновити моди сервера», коли вийде</span>`
+      : '<span style="color:var(--grn)">усі моди вже є</span>'}
       ${c.trim ? ` · лишиться ${mcN(c.trim.keep)} чанків, заново ${mcN(c.trim.drop)}` : ''}</p>
       ${c.pack && c.pack !== c.to ? `<p class="note" style="color:var(--yel)">Збірка друзів (pack.json) ще на ${esc(c.pack)} — після оновлення вони не зайдуть, поки її не переведуть на ${esc(c.to)}${
         c.clientMissing && c.clientMissing.length ? ` (а під ${esc(c.to)} ще нема: ${esc(c.clientMissing.join(', '))})` : c.clientMissing ? ' (клієнтські моди під неї вже є)' : ''}.</p>` : ''}` : ''}

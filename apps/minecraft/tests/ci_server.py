@@ -97,6 +97,15 @@ for i, (x, z) in enumerate([(1500, 1500), (-1800, 900), (2600, -2200), (-3000, -
 print('зимовий світ: точок %d, вода %d, під снігом/льодом %d' % (tot, water, snowy))
 check('зимовий світ: суходіл під снігом', tot - water > 0 and snowy >= 0.6 * (tot - water), '%d з %d (у лісі сніг лягає на крони й траву, тож не всюди видно згори)' % (snowy, tot - water))
 
+# більше льодових печер (версії з ними): опис світу з набору даних справді діє — печери недалеко від більшості точок
+if os.path.exists(os.path.join(mc.PACKS, 'hata_winter', 'data', 'minecraft', 'dimension', 'overworld.json')):
+    near = 0
+    for x in range(-4000, 4001, 4000):
+        for z in range(-4000, 4001, 4000):
+            m = re.search(r'\(([\d,]+) blocks away\)', r('execute positioned %d -20 %d run locate biome minecraft:ice_caves' % (x, z)))
+            near += bool(m and int(m.group(1).replace(',', '')) < 1000)
+    check('льодові печери: ближче 1000 блоків з більшості точок', near >= 5, '%d з 9 (у звичайній грі ~3)' % near)
+
 r('forceload add -16 -16 16 16')
 r('fill -6 99 -6 6 99 6 minecraft:stone')
 r('fill -6 100 -6 6 115 6 minecraft:air')

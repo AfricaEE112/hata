@@ -276,7 +276,7 @@ def build_winter(java, jar, fmt):
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     step('Генерую описи біомів (1–3 хв)…')
-    r = run([java, '-Xmx1G', '-DbundlerMainClass=net.minecraft.data.Main', '-jar', jar, '--server', '--output', 'out'],
+    r = run([java, '-Xmx1G', '-DbundlerMainClass=net.minecraft.data.Main', '-jar', jar, '--server', '--reports', '--output', 'out'],
             900, cwd=work)
     files = glob.glob(os.path.join(work, 'out', '**', 'worldgen', 'biome', '*.json'), recursive=True)
     if not files:
@@ -300,10 +300,42 @@ def build_winter(java, jar, fmt):
         with open(os.path.join(out, name + '.json'), 'w') as fh:
             json.dump(b, fh, indent=1)
         n += 1
+    ice = more_ice_caves(work, dst)
     with open(os.path.join(dst, 'pack.mcmeta'), 'w') as f:
-        f.write(mcmeta('Хата: зимовий світ — сніг і лід на суходолі (%d біомів)' % n, fmt))
+        f.write(mcmeta('Хата: зимовий світ — сніг і лід на суходолі (%d біомів)%s' % (n, ', більше льодових печер' if ice else ''), fmt))
     shutil.rmtree(work, ignore_errors=True)
     return n
+
+
+# Льодові печери (26.4+) гра ставить лише під дуже холодним океаном (континентальність ≤ −0,19, температура ≤ −0,8,
+# дивність ≥ 0,5) — під суходолом їх майже нема. Розширюємо на весь найхолодніший пояс (температура ≤ −0,45, як у
+# засніжених біомів) і на суходіл. Межі не налазять на інші печери (дрипстоун: континентальність ≥ 0,8; пишні: вологість
+# ≥ 0,7; сірчані: дивність ≤ −0,85) — 26.4 забороняє накладання. Заміри на справжньому сервері 26.4 (сід 12345, 49 точок
+# сіткою 12×12 тис.): до найближчої льодової печери медіана 1425 → 320 блоків, ближче 1000 блоків — 14 → 40 точок.
+# Діє на нові чанки й уже наявного світу. Вимкнення «зимового світу» повертає звичайний розподіл (теж лише для нових).
+ICE_CAVES = {'temperature': [-1.0, -0.45], 'continentalness': [-1.05, 0.79], 'weirdness': [-0.84, 1.1]}
+
+
+def more_ice_caves(work, dst):
+    """Опис Верхнього світу з розширеними льодовими печерами (з повного списку біомів версії, звіт генератора даних)."""
+    f = os.path.join(work, 'out', 'reports', 'biome_parameters', 'minecraft', 'overworld.json')
+    try:
+        with open(f) as fh:
+            rep = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    bs = rep.get('biomes') if isinstance(rep, dict) else rep
+    ice = [e for e in bs or [] if e.get('biome') == 'minecraft:ice_caves']
+    if not ice:                       # версія без льодових печер — опис світу не чіпаємо
+        return False
+    for e in ice:
+        e['parameters'].update(ICE_CAVES)
+    out = os.path.join(dst, 'data', 'minecraft', 'dimension')
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, 'overworld.json'), 'w') as fh:
+        json.dump({'type': 'minecraft:overworld', 'generator': {'type': 'minecraft:noise', 'settings': 'minecraft:overworld',
+                   'biome_source': {'type': 'minecraft:multi_noise', 'biomes': bs}}}, fh)
+    return True
 
 
 def modrinth(slug, version):
@@ -1076,9 +1108,12 @@ def trim_world(x1, z1, x2, z2, apply=True):
     return out
 
 
+OPTIONAL = {'snow-under-trees'}   # краса, а не робота сервера: без нього можна оновитись, прийде з «Оновити моди сервера»
+
+
 def needed_mods():
-    """Моди, без яких сервер на новій версії буде гіршим, ніж зараз: усі серверні + захист паролем, якщо без ліцензії."""
-    return [m for m, _ in MODS] + ([AUTH] if state().get('offline') else [])
+    """Моди, без яких на нову версію не переходимо: серверні (крім OPTIONAL) + захист паролем, якщо без ліцензії."""
+    return [m for m, _ in MODS if m not in OPTIONAL] + ([AUTH] if state().get('offline') else [])
 
 
 def upgrade_check(a):
@@ -1095,8 +1130,9 @@ def upgrade_check(a):
         except Exception:
             out['fabric'] = False
         titles = dict(MODS, **{AUTH: 'EasyAuth (пароль без ліцензії)'})
-        _, missing = resolve_mods(needed_mods(), version)
-        out['missing'] = [titles.get(x, x) for x in missing]
+        _, missing = resolve_mods(needed_mods() + sorted(OPTIONAL), version)
+        out['missing'] = [titles.get(x, x) for x in missing if x not in OPTIONAL]
+        out['optionalMissing'] = [titles.get(x, x) for x in missing if x in OPTIONAL]
     pk = pack()
     out['pack'] = pk.get('minecraft')               # збірка друзів має бути на тій самій версії, інакше не зайдуть
     try:
@@ -1142,7 +1178,7 @@ def upgrade_job(a):
         bk = backup_now('-upgrade-' + version)
         stop_quiet()
         prepare(version, winter, st.get('xmx'))
-        if st.get('fabric') and len(state().get('mods') or []) < len(MODS):
+        if st.get('fabric') and len(state().get('mods') or []) < len(MODS) - len(OPTIONAL):
             _fail('Встановились не всі моди (%s) — світ не чіпав' % ', '.join(state().get('mods') or []))
         x1, z1, x2, z2 = rect
         step('Стираю світ поза ділянкою X %d…%d, Z %d…%d…' % rect)
