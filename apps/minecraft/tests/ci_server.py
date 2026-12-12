@@ -20,7 +20,7 @@ def check(name, ok, info=''):
         FAILS.append(name)
 
 
-st = mc.prepare(winter=True)
+st = mc.prepare(os.environ.get('HATA_MC_VERSION') or None, winter=True)   # типово — версія з pack.json
 print('версія', st['version'], 'java', st['java_major'], 'моди', st['mods'], 'біомів зимових', st.get('winter_biomes'))
 check('зимовий світ зібрано', (st.get('winter_biomes') or 0) > 20, str(st.get('winter_biomes')))
 mc.props_write({'level-seed': '12345', 'white-list': 'false'})
@@ -96,6 +96,15 @@ for i, (x, z) in enumerate([(1500, 1500), (-1800, 900), (2600, -2200), (-3000, -
     r('forceload remove %d %d' % (x, z))
 print('зимовий світ: точок %d, вода %d, під снігом/льодом %d' % (tot, water, snowy))
 check('зимовий світ: суходіл під снігом', tot - water > 0 and snowy >= 0.6 * (tot - water), '%d з %d (у лісі сніг лягає на крони й траву, тож не всюди видно згори)' % (snowy, tot - water))
+
+# більше льодових печер (версії з ними): опис світу з набору даних справді діє — печери недалеко від більшості точок
+if os.path.exists(os.path.join(mc.PACKS, 'hata_winter', 'data', 'minecraft', 'dimension', 'overworld.json')):
+    near = 0
+    for x in range(-4000, 4001, 4000):
+        for z in range(-4000, 4001, 4000):
+            m = re.search(r'\(([\d,]+) blocks away\)', r('execute positioned %d -20 %d run locate biome minecraft:ice_caves' % (x, z)))
+            near += bool(m and int(m.group(1).replace(',', '')) < 1000)
+    check('льодові печери: ближче 1000 блоків з більшості точок', near >= 5, '%d з 9 (у звичайній грі ~3)' % near)
 
 r('forceload add -16 -16 16 16')
 r('fill -6 99 -6 6 99 6 minecraft:stone')
@@ -258,5 +267,61 @@ msg, moved = mc.set_offline(False)
 check('назад на ліцензію: UUID повернуто', json.load(open(os.path.join(mc.SRV, 'whitelist.json')))[0]['uuid'] in (fake, mc.offline_uuid('NoLicense_Guy')) and
       any(x['uuid'] == fake for x in json.load(open(os.path.join(mc.SRV, 'whitelist.json')))))
 check('моди пароля прибрано', not mc.state().get('auth_mods'))
+
+# ── нова версія з перегенерацією: лишити ділянку, решту стерти, сервер генерує заново ──
+def has_chunk(cx, cz):
+    f = os.path.join(mc.overworld(), 'region', 'r.%d.%d.mca' % (cx >> 5, cz >> 5))
+    if not os.path.exists(f):
+        return False
+    h = open(f, 'rb').read(4096)
+    i = (cx & 31) + (cz & 31) * 32
+    return h[i * 4:i * 4 + 4] != b'\0\0\0\0'
+
+
+def gen_until(chunks, limit=300):
+    """Chunky довкола 4000,4000 і чекаємо, поки потрібні чанки справді ляжуть у файли."""
+    mc.pregen({'what': 'start', 'radius': 256, 'x': 4000, 'z': 4000, 'border': False, 'auto': True})
+    t0 = time.time()
+    while time.time() - t0 < limit:
+        time.sleep(5)
+        mc.rcon('save-all flush', timeout=60)
+        if all(has_chunk(*c) for c in chunks):
+            return True
+    print('chunky:', mc.rcon('chunky progress', timeout=20)[0][:300])
+    return False
+
+
+mc.props_write({'online-mode': 'true'})
+probe = [(260, 260), (252, 251), (248, 248), (251, 251), (240, 240)]
+p, text = boot(st['jar'])
+check('перед стиранням: світ довкола 4000,4000 згенеровано', gen_until(probe))
+try:
+    mc.rcon('stop', timeout=10)
+except Exception:
+    pass
+p.wait(120)
+chk = mc.upgrade_check({'version': st['version'], 'x1': 3968, 'z1': 3968, 'x2': 4031, 'z2': 4031})
+print('перевірка оновлення:', chk)
+check('перевірка оновлення: моди під цю версію є', not chk['missing'] and chk['fabric'], str(chk['missing']))
+check('перевірка оновлення: показує 16 чанків ділянки і нічого не стирає', chk['trim']['keep'] == 16 and chk['trim']['drop'] > 0
+      and has_chunk(260, 260), str(chk['trim']))
+res = mc.trim_world(3968, 3968, 4031, 4031)
+print('стерто:', res)
+check('стирання: лишилась лише ділянка 4×4 чанки', res['keep'] == 16 and has_chunk(248, 248) and has_chunk(251, 251)
+      and not has_chunk(252, 251) and not has_chunk(260, 260) and not has_chunk(240, 240), str(res))
+p, text = boot(st['jar'])
+check('стерті чанки згенеровано заново', gen_until(probe))
+check('ділянка лишилась', mc.trim_world(3968, 3968, 4031, 4031, apply=False)['keep'] == 16)
+text = open(latest, errors='replace').read()
+bad = [l for l in text.splitlines() if re.search(r'(ERROR|FATAL)|[Cc]orrupt|Couldn.t load chunk|Failed to read chunk', l)
+       and not re.search(r'Ambiguity between arguments', l)]
+for l in bad[:30]:
+    print('   журнал:', l)
+check('журнал без помилок після стирання чанків', not bad, '%d рядків' % len(bad))
+try:
+    mc.rcon('stop', timeout=10)
+except Exception:
+    pass
+p.wait(120)
 print('\nПІДСУМОК:', 'усе добре' if not FAILS else 'не пройшло: ' + ', '.join(FAILS))
 sys.exit(1 if FAILS else 0)

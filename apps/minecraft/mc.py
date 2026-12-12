@@ -276,7 +276,7 @@ def build_winter(java, jar, fmt):
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     step('Генерую описи біомів (1–3 хв)…')
-    r = run([java, '-Xmx1G', '-DbundlerMainClass=net.minecraft.data.Main', '-jar', jar, '--server', '--output', 'out'],
+    r = run([java, '-Xmx1G', '-DbundlerMainClass=net.minecraft.data.Main', '-jar', jar, '--server', '--reports', '--output', 'out'],
             900, cwd=work)
     files = glob.glob(os.path.join(work, 'out', '**', 'worldgen', 'biome', '*.json'), recursive=True)
     if not files:
@@ -300,10 +300,42 @@ def build_winter(java, jar, fmt):
         with open(os.path.join(out, name + '.json'), 'w') as fh:
             json.dump(b, fh, indent=1)
         n += 1
+    ice = more_ice_caves(work, dst)
     with open(os.path.join(dst, 'pack.mcmeta'), 'w') as f:
-        f.write(mcmeta('Хата: зимовий світ — сніг і лід на суходолі (%d біомів)' % n, fmt))
+        f.write(mcmeta('Хата: зимовий світ — сніг і лід на суходолі (%d біомів)%s' % (n, ', більше льодових печер' if ice else ''), fmt))
     shutil.rmtree(work, ignore_errors=True)
     return n
+
+
+# Льодові печери (26.4+) гра ставить лише під дуже холодним океаном (континентальність ≤ −0,19, температура ≤ −0,8,
+# дивність ≥ 0,5) — під суходолом їх майже нема. Розширюємо на весь найхолодніший пояс (температура ≤ −0,45, як у
+# засніжених біомів) і на суходіл. Межі не налазять на інші печери (дрипстоун: континентальність ≥ 0,8; пишні: вологість
+# ≥ 0,7; сірчані: дивність ≤ −0,85) — 26.4 забороняє накладання. Заміри на справжньому сервері 26.4 (сід 12345, 49 точок
+# сіткою 12×12 тис.): до найближчої льодової печери медіана 1425 → 320 блоків, ближче 1000 блоків — 14 → 40 точок.
+# Діє на нові чанки й уже наявного світу. Вимкнення «зимового світу» повертає звичайний розподіл (теж лише для нових).
+ICE_CAVES = {'temperature': [-1.0, -0.45], 'continentalness': [-1.05, 0.79], 'weirdness': [-0.84, 1.1]}
+
+
+def more_ice_caves(work, dst):
+    """Опис Верхнього світу з розширеними льодовими печерами (з повного списку біомів версії, звіт генератора даних)."""
+    f = os.path.join(work, 'out', 'reports', 'biome_parameters', 'minecraft', 'overworld.json')
+    try:
+        with open(f) as fh:
+            rep = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    bs = rep.get('biomes') if isinstance(rep, dict) else rep
+    ice = [e for e in bs or [] if e.get('biome') == 'minecraft:ice_caves']
+    if not ice:                       # версія без льодових печер — опис світу не чіпаємо
+        return False
+    for e in ice:
+        e['parameters'].update(ICE_CAVES)
+    out = os.path.join(dst, 'data', 'minecraft', 'dimension')
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, 'overworld.json'), 'w') as fh:
+        json.dump({'type': 'minecraft:overworld', 'generator': {'type': 'minecraft:noise', 'settings': 'minecraft:overworld',
+                   'biome_source': {'type': 'minecraft:multi_noise', 'biomes': bs}}}, fh)
+    return True
 
 
 def modrinth(slug, version):
@@ -655,7 +687,7 @@ def start_job(fn, *args):
     with JOB_LOCK:
         if JOB['state'] == 'working':
             _fail('Вже йде встановлення чи оновлення — зачекай')
-        JOB.update(state='working', step='', error='', log=[])
+        JOB.update(state='working', step='', error='', log=[], kind=fn.__name__)
     threading.Thread(target=fn, args=args, daemon=True).start()
 
 
@@ -812,10 +844,15 @@ def backup_now(tag=''):
                 rcon('save-on')
             except Exception:
                 pass
-    keep = 0
+    keep, kept_up = 0, 0
     for old in backups():
-        keep += 1
-        if keep > KEEP_BK:
+        if '-upgrade-' in old['name']:      # світ до переходу на нову версію не витісняють щоденні копії (лишаємо 2 останні)
+            kept_up += 1
+            if kept_up <= 2:
+                continue
+        else:
+            keep += 1
+        if keep > KEEP_BK or kept_up > 2:
             p = os.path.join(BK, old['name'])
             shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
     if not NOSYS:
@@ -905,6 +942,8 @@ def world_info():
             pass
     st = state()
     out['pregenCfg'] = st.get('pregen')
+    out['upgrade'] = st.get('upgrade')
+    out['job'] = {k: JOB.get(k, '') for k in ('state', 'step', 'error', 'kind')}
     return out
 
 
@@ -984,6 +1023,190 @@ def pregen_tick():
         rcon('chunky continue', timeout=30)
         pg['byHata'] = False
         save(st)
+
+
+# ───────────────────────── нова версія + перегенерація світу довкола бази ─────────────────────────
+# Нові печери й біоми з'являються лише в нових чанках. Щоб отримати їх у вже згенерованому світі, лишаємо прямокутник,
+# де живуть гравці, а решту чанків стираємо — сервер нової версії згенерує їх заново (Chunky — наперед).
+REGION = re.compile(r'^r\.(-?\d+)\.(-?\d+)\.mca$')
+
+
+def overworld():
+    """Тека Верхнього світу з region/ (розклад тек між версіями може змінитись)."""
+    for d in (WORLD, os.path.join(WORLD, 'dimensions', 'minecraft', 'overworld')):
+        if os.path.isdir(os.path.join(d, 'region')):
+            return d
+    return None
+
+
+def keep_rect(a):
+    """Прямокутник, що лишається (у блоках, включно): x1 z1 x2 z2."""
+    try:
+        x1, z1, x2, z2 = (int(a.get(k)) for k in ('x1', 'z1', 'x2', 'z2'))
+    except (TypeError, ValueError):
+        _fail('Межі ділянки — цілі числа (X і Z від/до)')
+    x1, x2, z1, z2 = min(x1, x2), max(x1, x2), min(z1, z2), max(z1, z2)
+    if x2 - x1 < 16 or z2 - z1 < 16 or x2 - x1 > 20000 or z2 - z1 > 20000:
+        _fail('Ділянка — від 16 до 20 000 блоків по кожній стороні')
+    return x1, z1, x2, z2
+
+
+def trim_world(x1, z1, x2, z2, apply=True):
+    """Лишає у Верхньому світі лише чанки, що зачіпають прямокутник (блоки, включно), решту стирає на всю висоту.
+    Чанк стирається обнуленням його запису в заголовку файлу регіону — так гра сама позначає відсутній чанк і генерує
+    його наново; місце в файлі гра потім використає повторно. Файли регіонів цілком поза ділянкою видаляються.
+    Сервер має бути зупинений. Повертає {'keep': чанків лишилось, 'drop': чанків стерто, 'files': файлів видалено}."""
+    d = overworld()
+    if not d:
+        _fail('Не знайшов файлів світу (region)')
+    cx1, cz1, cx2, cz2 = x1 >> 4, z1 >> 4, x2 >> 4, z2 >> 4
+    out = {'keep': 0, 'drop': 0, 'files': 0}
+    for sub in ('region', 'entities', 'poi'):
+        p = os.path.join(d, sub)
+        if not os.path.isdir(p):
+            continue
+        for fn in sorted(os.listdir(p)):
+            m = REGION.match(fn)
+            if not m:
+                continue
+            rx, rz, f = int(m.group(1)), int(m.group(2)), os.path.join(p, fn)
+            with open(f, 'rb') as fh:
+                head = bytearray(fh.read(8192))
+            if len(head) < 8192:           # порожній чи недописаний файл — гра створить новий
+                if apply and not (cx1 <= rx * 32 + 31 and rx * 32 <= cx2 and cz1 <= rz * 32 + 31 and rz * 32 <= cz2):
+                    os.remove(f)
+                continue
+            drop = []
+            for i in range(1024):
+                if head[i * 4:i * 4 + 4] == b'\0\0\0\0':
+                    continue
+                cx, cz = rx * 32 + i % 32, rz * 32 + i // 32
+                if cx1 <= cx <= cx2 and cz1 <= cz <= cz2:
+                    out['keep'] += sub == 'region'
+                else:
+                    drop.append((i, cx, cz))
+            if sub == 'region':
+                out['drop'] += len(drop)
+            if not drop or not apply:
+                continue
+            for i, cx, cz in drop:
+                head[i * 4:i * 4 + 4] = b'\0\0\0\0'            # де лежить чанк
+                head[4096 + i * 4:4096 + i * 4 + 4] = b'\0\0\0\0'  # коли змінено
+                mcc = os.path.join(p, 'c.%d.%d.mcc' % (cx, cz))    # завеликий чанк — у окремому файлі
+                if os.path.exists(mcc):
+                    os.remove(mcc)
+            if not any(head[:4096]):
+                os.remove(f)
+                out['files'] += 1
+            else:
+                with open(f, 'r+b') as fh:
+                    fh.write(head)
+        for fn in os.listdir(p) if apply else ():          # завеликі чанки поза ділянкою, навіть без свого регіону
+            m = re.match(r'^c\.(-?\d+)\.(-?\d+)\.mcc$', fn)
+            if m and not (cx1 <= int(m.group(1)) <= cx2 and cz1 <= int(m.group(2)) <= cz2):
+                os.remove(os.path.join(p, fn))
+    return out
+
+
+OPTIONAL = {'snow-under-trees'}   # краса, а не робота сервера: без нього можна оновитись, прийде з «Оновити моди сервера»
+
+
+def needed_mods():
+    """Моди, без яких на нову версію не переходимо: серверні (крім OPTIONAL) + захист паролем, якщо без ліцензії."""
+    return [m for m, _ in MODS if m not in OPTIONAL] + ([AUTH] if state().get('offline') else [])
+
+
+def upgrade_check(a):
+    """Що буде: версія, чого з модів ще нема під неї, скільки світу лишиться. Нічого не змінює."""
+    st = state()
+    rel = releases(40)
+    version = a.get('version') or rel['newest']
+    if version not in rel['_urls']:
+        _fail('Невідома версія Minecraft: %s' % version)
+    out = {'from': st.get('version'), 'to': version, 'latest': rel['newest'], 'missing': [], 'fabric': True}
+    if st.get('fabric'):
+        try:
+            out['fabric'] = bool(get_json('%s/loader/%s' % (FABRIC, version)))
+        except Exception:
+            out['fabric'] = False
+        titles = dict(MODS, **{AUTH: 'EasyAuth (пароль без ліцензії)'})
+        _, missing = resolve_mods(needed_mods() + sorted(OPTIONAL), version)
+        out['missing'] = [titles.get(x, x) for x in missing if x not in OPTIONAL]
+        out['optionalMissing'] = [titles.get(x, x) for x in missing if x in OPTIONAL]
+    pk = pack()
+    out['pack'] = pk.get('minecraft')               # збірка друзів має бути на тій самій версії, інакше не зайдуть
+    try:
+        _, cm = resolve_mods(pk.get('mods') or [], version)
+        out['clientMissing'] = cm
+    except Exception:
+        out['clientMissing'] = None
+    if a.get('x1') is not None and overworld():
+        out['keep'] = list(keep_rect(a))
+        out['trim'] = trim_world(*out['keep'], apply=False)
+    pg = st.get('pregen') or {}
+    out['regen'] = {'radius': pg.get('radius') or 2500, 'x': pg.get('x') or 0, 'z': pg.get('z') or 0}
+    return out
+
+
+def wait_ready(limit=900):
+    """Чекає, поки сервер відповість по RCON (перший старт нової версії оновлює світ — це довше)."""
+    t0 = time.time()
+    while time.time() - t0 < limit:
+        try:
+            rcon('list', timeout=10)
+            return True
+        except Exception:
+            time.sleep(5)
+    return False
+
+
+def upgrade_job(a):
+    bk = None
+    try:
+        rect = keep_rect(a)
+        step('Перевіряю моди під нову версію…')
+        chk = upgrade_check(dict(a, x1=None))
+        version = chk['to']
+        if chk['missing'] or not chk['fabric']:
+            _fail('Під %s ще нема: %s. Нічого не змінено — спробуй за кілька днів.' %
+                  (version, ', '.join(chk['missing'] or ['Fabric'])))
+        if not overworld():
+            _fail('Не знайшов файлів світу (region)')
+        st = state()
+        winter = os.path.isdir(os.path.join(PACKS, 'hata_winter')) or os.path.isdir(os.path.join(OFF, 'hata_winter'))
+        step('Копія світу перед оновленням…')
+        bk = backup_now('-upgrade-' + version)
+        stop_quiet()
+        prepare(version, winter, st.get('xmx'))
+        if st.get('fabric') and len(state().get('mods') or []) < len(MODS) - len(OPTIONAL):
+            _fail('Встановились не всі моди (%s) — світ не чіпав' % ', '.join(state().get('mods') or []))
+        x1, z1, x2, z2 = rect
+        step('Стираю світ поза ділянкою X %d…%d, Z %d…%d…' % rect)
+        res = trim_world(*rect)
+        try:
+            radius = max(256, min(30000, int(a.get('radius') or chk['regen']['radius'])))
+        except (TypeError, ValueError):
+            radius = chk['regen']['radius']
+        st = state()
+        st['upgrade'] = {'from': chk['from'], 'to': version, 'keep': list(rect), 'backup': bk, 'at': int(time.time()),
+                         'kept': res['keep'], 'dropped': res['drop'], 'radius': radius}
+        st.pop('pregen', None)
+        save(st)
+        chown()
+        if not NOSYS:
+            step('Запускаю сервер %s (перший старт довший — оновлюється світ)…' % version)
+            run(['systemctl', 'start', UNIT], 180, check=True)
+            if not wait_ready():
+                _fail('Сервер не піднявся за 15 хв — глянь консоль. Копія до оновлення: %s' % bk)
+            step('Запускаю генерацію наперед…')
+            pregen({'what': 'start', 'radius': radius, 'x': chk['regen']['x'], 'z': chk['regen']['z'], 'border': False, 'auto': True})
+        JOB.update(state='done', step='Готово: %s, лишилось %d чанків, %d згенеруються заново' % (version, res['keep'], res['drop']))
+    except Exception as e:
+        err = str(e)[:500]
+        if bk:
+            err += ' · Копія світу до оновлення: %s (вікно «копії» → «Відновити»)' % bk
+        JOB.update(state='error', error=err)
+        print('mc: оновлення не вдалось:', repr(e), flush=True)
 
 
 # ───────────────────────── доступ ззовні ─────────────────────────
@@ -1542,6 +1765,14 @@ def handle(a):
         if not 128 <= size <= 200000:
             _fail('Межа — від 128 до 200 000 блоків')
         return dict(world_info(), msg=rcon('worldborder center %d %d' % (int(a.get('x') or 0), int(a.get('z') or 0)), 'worldborder set %d' % size)[1])
+    if op == 'upgcheck':          # нова версія з перегенерацією світу: спершу подивитись, що буде
+        return upgrade_check(a)
+    if op == 'upgrade':
+        if a.get('confirm') != 'ОНОВИТИ':
+            _fail('Підтверди словом ОНОВИТИ')
+        keep_rect(a)
+        start_job(upgrade_job, a)
+        return status(False)
     if op == 'restore':
         restore(a.get('name'))
         return dict(status(), msg='Світ відновлено')

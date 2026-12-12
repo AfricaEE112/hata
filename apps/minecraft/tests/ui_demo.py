@@ -27,7 +27,8 @@ try:
         pg = b.new_page(viewport={'width': 1280, 'height': 900})
         errs, navs = [], []
         pg.on('pageerror', lambda e: errs.append(str(e)))
-        pg.on('dialog', lambda d: d.accept())
+        ACCEPT = lambda d: d.accept()  # noqa: E731
+        pg.on('dialog', ACCEPT)
         pg.on('framenavigated', lambda f: navs.append(f.url))
         pg.goto('http://localhost:8098/')
         pg.wait_for_selector('input[type=password]')
@@ -52,6 +53,20 @@ try:
         pg.click('#mcPgSize button[data-r="5000"]'); pg.click('#mcPgGo'); pg.wait_for_timeout(1500)
         if not pg.query_selector('[data-mcpg=cancel]'):
             fails.append('генерація світу не запустилась у панелі')
+        # нова версія з перегенерацією світу: перевірка → бракує мода → кнопка вимкнена; друга перевірка → оновлення
+        pg.click('#mcUpg summary'); pg.wait_for_selector('#mcUpVer option:text-is("26.4")', state='attached', timeout=10000)
+        pg.select_option('#mcUpVer', '26.4'); pg.click('#mcUpChk'); pg.wait_for_timeout(1500)
+        if 'Tree Harvester' not in pg.inner_text('#mcUpg') or pg.is_enabled('#mcUpGo'):
+            fails.append('оновлення: брак мода не показано або кнопку не вимкнено')
+        pg.click('#mcUpChk'); pg.wait_for_timeout(1500)
+        if os.environ.get('SHOT'):
+            pg.locator('#mcWorldW').screenshot(path=os.environ['SHOT'].replace('.png', '-check.png'))
+        if not pg.is_enabled('#mcUpGo'):
+            fails.append('оновлення: після успішної перевірки кнопка вимкнена')
+        pg.remove_listener('dialog', ACCEPT); pg.on('dialog', lambda d: d.accept('ОНОВИТИ'))
+        pg.click('#mcUpGo'); pg.wait_for_timeout(2500)
+        if 'Останнє оновлення' not in pg.inner_text('#mcWorldW'):
+            fails.append('оновлення: результат не показано')
         if os.environ.get('SHOT'):
             pg.locator('#mcWorldW').screenshot(path=os.environ['SHOT'])
         if errs:

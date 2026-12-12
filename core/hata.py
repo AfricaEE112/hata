@@ -160,7 +160,22 @@ def demo_mc(req):
         pg = m.get('pg')
         pct = min(100.0, (time.time() - pg['at']) * 2) if pg else None
         return {'ok': True, 'size': 3 * 2 ** 30, 'free': 380 * 2 ** 30, 'seed': '-4172144997902289642', 'chunky': True, 'border': 59999968.0,
-                'pregenCfg': pg, 'pregen': {'percent': pct, 'rate': 64.0, 'eta': '7:41:10', 'done': 1000} if pg else None, 'msg': 'ok'}
+                'pregenCfg': pg, 'pregen': {'percent': pct, 'rate': 64.0, 'eta': '7:41:10', 'done': 1000} if pg else None, 'msg': 'ok',
+                'upgrade': m.get('upgrade'), 'job': {'state': 'done', 'step': '', 'error': '', 'kind': ''}}
+    if op == 'upgcheck':
+        tr = {'keep': 1444, 'drop': 98765, 'files': 0} if req.get('x1') is not None else None
+        miss = ['Tree Harvester'] if req.get('version') == '26.4' and not m.get('upg_ok') else []
+        m['upg_ok'] = True                        # демо: перша перевірка 26.4 — мода ще нема, друга — усе є
+        return {'ok': True, 'from': m.get('version'), 'to': req.get('version') or '26.4', 'latest': '26.4', 'missing': miss,
+                'fabric': True, 'keep': [req.get('x1'), req.get('z1'), req.get('x2'), req.get('z2')], 'trim': tr,
+                'regen': {'radius': 2500, 'x': 0, 'z': 0}, 'pack': '26.3', 'clientMissing': ['xaeros-minimap'] if miss else []}
+    if op == 'upgrade':
+        if req.get('confirm') != 'ОНОВИТИ':
+            return {'ok': False, 'error': 'Підтверди словом ОНОВИТИ'}
+        m.update(version=req.get('version'), upgrade={'from': m.get('version'), 'to': req.get('version'), 'backup': 'world-20261212-2130-upgrade-26.4',
+                 'keep': [req.get('x1'), req.get('z1'), req.get('x2'), req.get('z2')], 'kept': 1444, 'dropped': 98765, 'radius': req.get('radius'),
+                 'at': int(time.time())}, pg={'radius': req.get('radius'), 'auto': True, 'at': time.time()})
+        return dict(m, ok=True)
     if op in ('restore', 'newworld'):
         return dict(m, ok=True, msg='ok')
     if op == 'op' and req.get('on') and req.get('nick') not in m['ops']:
@@ -1278,7 +1293,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             op = str(d.get('op') or '')
             if op in ('status', 'versions') or not re.match(r'^[a-z]{2,12}$', op):
                 return self.json({'ok': False, 'error': 'Невідома дія'})
-            return self.json(gazda(dict(d, do='mc'), 900 if op in ('backup', 'upnp', 'winter', 'restart', 'stop', 'settings', 'offline', 'op', 'restore', 'newworld', 'pregen', 'world') else 120))
+            return self.json(gazda(dict(d, do='mc'), 900 if op in ('backup', 'upnp', 'winter', 'restart', 'stop', 'settings', 'offline', 'op', 'restore', 'newworld', 'pregen', 'world', 'upgcheck') else 120))
         if p == '/api/share':
             if d.get('op') == 'enable':
                 pw = str(d.get('password') or '')
