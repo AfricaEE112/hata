@@ -7,7 +7,7 @@ work = os.path.join(mc.ROOT, 'gen2'); os.makedirs(work, exist_ok=True)
 subprocess.run([java, '-DbundlerMainClass=net.minecraft.data.Main', '-jar', jar, '--reports', '--output', 'out'], cwd=work, capture_output=True)
 rep = json.load(open(os.path.join(work, 'out', 'reports', 'biome_parameters', 'minecraft', 'overworld.json')))
 bs = rep['biomes'] if isinstance(rep, dict) else rep
-ICE = {'temperature': [-1.0, -0.15], 'continentalness': [-1.05, 0.79], 'weirdness': [-0.84, 1.1]}
+ICE = {'temperature': [-1.0, -0.45], 'continentalness': [-1.05, 0.79], 'weirdness': [-0.84, 1.1]}
 for e in bs:
     if e['biome'] == 'minecraft:ice_caves':
         e['parameters'].update(ICE)
