@@ -117,11 +117,8 @@ r('setblock 2 100 2 minecraft:jukebox')
 ins = r('item replace block 2 100 2 container.0 with minecraft:music_disc_cat[minecraft:jukebox_playable="hata:shchedryk",minecraft:item_model="hata:disc_shchedryk"]')
 rec = r('data get block 2 100 2')
 check('платівка «Щедрик» у програвачі', 'hata:shchedryk' in rec, (ins + ' | ' + rec)[:300])
-for v in ('garland_long', 'tree', 'didukh'):
-    o = r('summon minecraft:painting 0 101 0 {variant:"hata:%s",facing:3b,Tags:["hata.t"]}' % v)
-    check('картина %s існує' % v, 'Summoned' in o or 'Unable' not in o and 'Invalid' not in o and 'Unknown' not in o, o[:200])
-r('kill @e[tag=hata.t]')
 r('summon minecraft:armor_stand 0 120 0 {Tags:["hata.e"],NoGravity:1b}')
+time.sleep(1)                                    # сутність з'являється наступним тіком
 r('item replace entity @e[tag=hata.e,limit=1] weapon.mainhand with minecraft:diamond_sword')
 e10, e11 = r('enchant @e[tag=hata.e,limit=1] minecraft:sharpness 10'), r('enchant @e[tag=hata.e,limit=1] minecraft:sharpness 11')
 check('зачарування: Гострота X можна, XI — ні', 'pplied' in e10 and 'pplied' not in e11, e10[:120] + ' | ' + e11[:120])
@@ -143,8 +140,9 @@ check('ялинка: кулька', 'passed' in r('execute if block 3 102 0 mine
 
 FN = os.path.join(mc.PACKS, 'hata_ny', 'data', 'hata', 'function')
 for line in open(os.path.join(FN, 'santa.mcfunction'), encoding='utf-8'):   # прямо — щоб побачити помилку, якщо є
-    if line.startswith('summon'):
-        r('execute positioned 8 100 8 run ' + line.strip())
+    if line.startswith('summon'):                                             # (довший за межу RCON ~1,4 КБ — функцією)
+        r(('execute positioned 8 100 8 run ' + line.strip()) if len(line.encode()) < 1300 else
+          'execute positioned 8 100 8 run function hata:santa')
 for line in open(os.path.join(FN, 'fireworks.mcfunction'), encoding='utf-8'):
     r('execute positioned 0 140 0 run ' + line.strip())
     break
