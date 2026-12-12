@@ -1,0 +1,27 @@
+name: exp
+on:
+  push:
+    branches: [exp-adv]
+jobs:
+  x:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import json, urllib.request, zipfile, io
+          g=lambda u: json.load(urllib.request.urlopen(u))
+          m=g('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json')
+          v=next(x for x in m['versions'] if x['id']=='26.4'); vj=g(v['url'])
+          z=zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(vj['downloads']['client']['url']).read()))
+          hits={}
+          for n in z.namelist():
+              if n.startswith('data/minecraft/advancement/') and n.endswith('.json'):
+                  t=z.read(n).decode()
+                  for trig in ('item_used_on_block','recipe_crafted','villager_trade','player_killed_entity','consume_item','inventory_changed'):
+                      if 'minecraft:'+trig in t and trig not in hits:
+                          hits[trig]=n
+          for trig,n in hits.items():
+              print('=====',trig,n); d=json.loads(z.read(n)); print(json.dumps(d['criteria'],indent=1)[:1500])
+          for n in ('data/minecraft/advancement/adventure/trade.json','data/minecraft/advancement/adventure/kill_a_mob.json','data/minecraft/advancement/husbandry/wax_on.json'):
+              if n in z.namelist(): print('=====',n); print(json.dumps(json.loads(z.read(n))['criteria'],indent=1)[:1200])
+          PY
