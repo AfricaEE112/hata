@@ -278,6 +278,61 @@ function mcBindLive() {
   if (bk) bk.onchange = () => mcAct({op: 'settings', backups: bk.checked}, bk.checked ? 'Щоденні копії увімкнено' : 'Щоденні копії вимкнено');
 }
 
+// ── нова версія з новими печерами: ділянку з базою лишити, решту світу згенерувати заново ──
+const mcN = n => Math.round(n).toLocaleString('uk-UA');
+function mcUpgHtml(w, r) {
+  const u = MC.upg || (MC.upg = {x1: -300, x2: 300, z1: -300, z2: 300, radius: w.upgrade ? w.upgrade.radius : r, open: false, chk: null});
+  const job = w.job || {}, last = w.upgrade, c = u.chk;
+  const ok = c && !c.missing.length && c.fabric && c.trim;
+  const upErr = job.state === 'error' && job.kind === 'upgrade_job';
+  return `<details style="margin-top:14px" id="mcUpg" ${u.open || upErr ? 'open' : ''}>
+    <summary class="note" style="cursor:pointer">нова версія Minecraft з новими печерами</summary>
+    <p class="note" style="margin-top:8px">Нові печери й біоми бувають лише в нових чанках. Хата зробить копію світу, поставить нову версію з модами,
+      лишить ділянку з вашою базою (на всю висоту) і зітре решту — сервер згенерує її заново вже на новій версії, Chunky — наперед.</p>
+    ${upErr ? `<p class="err">Оновлення не вдалось: ${esc(job.error)}</p>` : ''}
+    ${last ? `<p class="note">Останнє оновлення: ${esc(last.from || '?')} → ${esc(last.to)}, лишено X ${last.keep[0]}…${last.keep[2]}, Z ${last.keep[1]}…${last.keep[3]}
+      (${mcN(last.kept)} чанків), заново — ${mcN(last.dropped)} чанків. Копія до оновлення: ${esc((last.backup || '').replace(/^world-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/, '$3.$2.$1 $4:$5'))}.</p>` : ''}
+    <div class="mc-form">
+      <label class="fld"><span>версія</span><select id="mcUpVer">${(MC.vers && MC.vers.versions || []).map(x => `<option ${x === (u.ver || MC.vers.latest) ? 'selected' : ''}>${esc(x)}</option>`).join('') || '<option value="">остання</option>'}</select></label>
+    </div>
+    <p class="note" style="margin:10px 0 6px">Ділянка, що лишається (координати з F3):</p>
+    <div style="display:grid;grid-template-columns:auto 1fr 1fr;gap:6px 8px;align-items:center">
+      <span class="note">X</span><input class="mc-in" id="mcUpX1" type="number" value="${u.x1}" aria-label="X від"><input class="mc-in" id="mcUpX2" type="number" value="${u.x2}" aria-label="X до">
+      <span class="note">Z</span><input class="mc-in" id="mcUpZ1" type="number" value="${u.z1}" aria-label="Z від"><input class="mc-in" id="mcUpZ2" type="number" value="${u.z2}" aria-label="Z до">
+    </div>
+    <p class="note" style="margin:10px 0 6px">Після оновлення згенерувати наперед:</p>
+    <div class="seg" id="mcUpSize" role="radiogroup" aria-label="Розмір генерації">${MC_SIZES.map(([v, l]) => `<button type="button" data-r="${v}" class="${v === u.radius ? 'on' : ''}" aria-pressed="${v === u.radius}">${l}</button>`).join('')}</div>
+    ${c ? `<p class="note">${esc(c.from || '?')} → <b>${esc(c.to)}</b> · ${c.missing.length ? `<span style="color:var(--red)">ще нема під ${esc(c.to)}: ${esc(c.missing.join(', '))} — зачекай кілька днів</span>`
+      : c.fabric ? '<span style="color:var(--grn)">усі моди вже є</span>' : '<span style="color:var(--red)">ще нема Fabric під цю версію</span>'}
+      ${c.trim ? ` · лишиться ${mcN(c.trim.keep)} чанків, заново ${mcN(c.trim.drop)}` : ''}</p>` : ''}
+    <div class="acts"><button class="btn ghost" id="mcUpChk">Перевірити</button><button class="btn primary" id="mcUpGo" ${ok ? '' : 'disabled'}>Оновити й перегенерувати</button></div>
+  </details>`;
+}
+function mcUpgBind() {
+  const u = MC.upg;
+  if (!u || !$('#mcUpg')) return;
+  if (!MC.vers) api('/api/mc?op=versions').then(v => { if (v.ok !== false) { MC.vers = v; mcWorld(true); } });
+  const read = () => { ['x1', 'x2', 'z1', 'z2'].forEach(k => u[k] = +$('#mcUp' + k.toUpperCase()).value); u.ver = $('#mcUpVer').value; };
+  $('#mcUpg').ontoggle = e => { u.open = e.target.open; };
+  $$('#mcUpg input, #mcUpg select').forEach(i => i.onchange = () => { read(); u.chk = null; $('#mcUpGo').disabled = true; });
+  $$('#mcUpSize button').forEach(b => b.onclick = () => { u.radius = +b.dataset.r; $$('#mcUpSize button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); });
+  $('#mcUpChk').onclick = async () => {
+    read();
+    const res = await mcAct({op: 'upgcheck', version: u.ver, x1: u.x1, z1: u.z1, x2: u.x2, z2: u.z2}, null, $('#mcUpChk'));
+    if (res && res.ok !== false) { u.chk = res; mcWorld(true); }
+  };
+  $('#mcUpGo').onclick = async () => {
+    read();
+    const c = u.chk;
+    const word = window.prompt(`Оновити ${c.from} → ${c.to}? Лишиться X ${u.x1}…${u.x2}, Z ${u.z1}…${u.z2}, решта світу (${mcN(c.trim.drop)} чанків) згенерується заново. ` +
+      'Перед цим Хата зробить копію світу. Щоб підтвердити, напиши ОНОВИТИ:');
+    if (word !== 'ОНОВИТИ') return;
+    u.chk = null;
+    await mcAct({op: 'upgrade', confirm: word, version: c.to, x1: u.x1, z1: u.z1, x2: u.x2, z2: u.z2, radius: u.radius}, 'Оновлення почалось — сторінка покаже кроки');
+    mcWorld(true);
+  };
+}
+
 function mcBind() {
   $('#mcWlF').onsubmit = e => {
     e.preventDefault();
@@ -409,6 +464,7 @@ async function mcWorld(force) {
       <p class="note" id="mcPgEst"></p>
       <label class="mc-chk"><input type="checkbox" id="mcPgBorder" checked><span>Поставити межу світу по краю<small>Тоді ніхто не забреде в незгенероване — лагів не буде взагалі.</small></span></label>
       <div class="acts"><button class="btn primary" id="mcPgGo">Почати генерацію</button></div>`}
+    ${mcUpgHtml(w, r)}
     <details style="margin-top:14px"><summary class="note" style="cursor:pointer">межа світу й новий світ</summary>
       <form class="mc-row" id="mcBorderF"><input class="mc-in" id="mcBorder" type="number" min="0" max="200000" placeholder="межа, блоків (0 — прибрати)" aria-label="Межа світу в блоках"><button class="btn">Поставити межу</button></form>
       <form class="mc-row" id="mcNewF"><input class="mc-in" id="mcSeed" placeholder="сід (порожньо — випадковий)" aria-label="Сід нового світу" maxlength="64"><button class="btn ghost">Новий світ…</button></form>
@@ -430,6 +486,7 @@ async function mcWorld(force) {
     await mcAct({op: 'pregen', what: b.dataset.mcpg}, null, b); mcWorld(true);
   });
   if ($('#mcPgAuto')) $('#mcPgAuto').onchange = e => mcAct({op: 'pregen', what: 'auto', on: e.target.checked});
+  mcUpgBind();
   $('#mcBorderF').onsubmit = async e => { e.preventDefault(); await mcAct({op: 'border', size: $('#mcBorder').value || 0}, 'Межу змінено'); mcWorld(true); };
   $('#mcNewF').onsubmit = async e => {
     e.preventDefault();
