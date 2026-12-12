@@ -1,0 +1,36 @@
+{
+ "display": {
+  "icon": {
+   "id": "minecraft:stick",
+   "components": {
+    "minecraft:item_model": "hata:sparkler"
+   }
+  },
+  "title": {
+   "text": "Бенгальський вогник"
+  },
+  "description": {
+   "text": "Запали бенгальський вогник (скрафти: паличка + порох + світлопил)"
+  },
+  "frame": "task",
+  "show_toast": true,
+  "announce_to_chat": true,
+  "hidden": false
+ },
+ "criteria": {
+  "e": {
+   "trigger": "minecraft:consume_item",
+   "conditions": {
+    "item": {
+     "items": "minecraft:stick",
+     "components": {
+      "minecraft:custom_data": {
+       "hata": "sparkler"
+      }
+     }
+    }
+   }
+  }
+ },
+ "parent": "hata:ny/root"
+}

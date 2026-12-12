@@ -254,6 +254,23 @@ def ny_hash():
     return h.hexdigest()[:12]
 
 
+def enchant_later():
+    """Сервер встановили/оновили ще до появи «Зачарувань до X» — збираємо набір у фоні (генератор даних, 1–3 хв),
+    далі сервер перезапуститься сам, коли нікого не буде."""
+    try:
+        st = state()
+        work = datagen(st['java'], os.path.join(SRV, 'server.jar'))
+        n = build_enchant(work, tuple(st['fmt']))
+        shutil.rmtree(work, ignore_errors=True)
+        chown()
+        st = state()
+        st.update(enchant=n, need_restart=True)
+        save(st)
+        print('mc: зібрано зачарування до X (%d)' % n, flush=True)
+    except Exception as e:
+        print('mc: зачарування до X не зібрались:', repr(e), flush=True)
+
+
 def refresh_ny():
     """Після оновлення Хати новорічний набір даних у світі мав би лишитись старим (копіюється лише при встановленні) —
     тоді кнопки «Грінч» чи «Подарунок з неба» кликали б функції, яких у світі ще немає. Тож оновлюємо його самі."""
@@ -271,6 +288,8 @@ def refresh_ny():
     st = state()
     st.update(ny_hash=hv, fmt=list(fmt), need_restart=True)   # картини й платівки гра бере лише при старті
     save(st)
+    if not (os.path.isdir(os.path.join(PACKS, 'hata_enchant')) or os.path.isdir(os.path.join(OFF, 'hata_enchant'))):
+        threading.Thread(target=enchant_later, daemon=True).start()
     if active():
         try:
             rcon('reload', timeout=60)
@@ -1569,10 +1588,11 @@ def apply_pending_ops():
 NEXT_EVENT = {'at': 0}
 
 
+EVENTS = {'sky_gift': 'подарунок', 'grinch': 'Грінча', 'sleigh': 'сани Миколая', 'hunt': 'подарунки'}
+
+
 def fire_event(what):
-    if what == 'sky_gift':
-        return run_checked('execute as @r at @s run function hata:sky_gift', 'подарунок')
-    return run_checked('execute as @r at @s run function hata:grinch', 'Грінча')
+    return run_checked('execute as @r at @s run function hata:%s' % what, EVENTS[what])
 
 
 def enabled_packs():
@@ -1603,11 +1623,22 @@ def maybe_event(t, st):
     NEXT_EVENT['at'] = now + random.randint(35, 70) * 60
     if not 10 <= t.hour < 23 or not ((players() or {}).get('online')):
         return
-    fire_event('grinch' if random.random() < 0.3 else 'sky_gift')
+    r = random.random()          # Грінч 25 %, сани 30 %, схованки 15 %, подарунок з неба — решта
+    fire_event('grinch' if r < 0.25 else 'sleigh' if r < 0.55 else 'hunt' if r < 0.7 else 'sky_gift')
 
 
 # ───────────────────────── свята за годинником ─────────────────────────
 DONE = set()
+
+
+def countdown_bar(t):
+    """31.12: смуга вгорі екрана «До Нового року: 5 год 12 хв» — щохвилини менше; остання година червона."""
+    left = 24 * 60 - (t.hour * 60 + t.minute)
+    txt = 'До Нового року: %d год %d хв' % (left // 60, left % 60) if left >= 60 else 'До Нового року: %d хв!' % left
+    return ['bossbar add hata:ny {text:"До Нового року"}', 'bossbar set hata:ny max 1440', 'bossbar set hata:ny value %d' % left,
+            'bossbar set hata:ny color %s' % ('red' if left <= 60 else 'yellow'), 'bossbar set hata:ny style notched_12',
+            'bossbar set hata:ny name {text:"🎆 %s 🎆",color:"%s",bold:true}' % (txt, 'red' if left <= 60 else 'gold'),
+            'bossbar set hata:ny players @a', 'bossbar set hata:ny visible true']
 
 
 HOLIDAYS = {
@@ -1647,13 +1678,19 @@ def tick(now=None):
                 rcon('title @a times 10 100 30', 'title @a subtitle {text:"Щастя, миру й перемоги!",color:"yellow"}',
                      'title @a title {text:"З Новим %d роком!",color:"gold",bold:true}' % t.year, 'function hata:ny',
                      'execute as @a at @s run playsound hata:music_disc.shchedryk record @s ~ ~ ~ 1 1')
+            if t.month == 12 and t.day == 31 and t.second == 0 and key('bb%d' % (t.hour * 60 + t.minute)) not in DONE:
+                DONE.add(key('bb%d' % (t.hour * 60 + t.minute)))
+                rcon(*countdown_bar(t))
+            if t.month == 1 and t.day == 1 and t.hour == 0 and t.minute == 1 and key('bbx') not in DONE:
+                DONE.add(key('bbx'))
+                rcon('bossbar remove hata:ny')
             for (mo, d, h, mi), cmds in HOLIDAYS.items():               # свята за новим календарем
                 if (t.month, t.day, t.hour, t.minute) == (mo, d, h, mi) and key('hol%d%d' % (mo, d)) not in DONE:
                     DONE.add(key('hol%d%d' % (mo, d)))
                     rcon(*cmds)
             if t.hour == 0 and t.minute == 0 and key('gift') not in DONE:
                 DONE.add(key('gift'))
-                rcon('scoreboard players reset * hata.got',
+                rcon('scoreboard players reset * hata.got', 'scoreboard players reset * hata.wish',
                      'tellraw @a {text:"❄ Під ялинкою нові подарунки — /trigger podarunok",color:"aqua"}')
             if st.get('events', True):
                 maybe_event(t, st)
@@ -1785,7 +1822,7 @@ def handle(a):
         return status(False)
     if op == 'event':
         what = a.get('what')
-        if what not in ('sky_gift', 'grinch'):
+        if what not in EVENTS:
             _fail('Невідома подія')
         return {'ok': True, 'msg': fire_event(what)}
     if op == 'tree':

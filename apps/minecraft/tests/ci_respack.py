@@ -47,9 +47,8 @@ for fn in sorted(os.listdir(os.path.join(dp, 'painting_variant'))):
         continue
     im = Image.open(io.BytesIO(z.read(t)))
     fh = v['height'] * 16
-    anim = t + '.mcmeta' in zn
-    ok = im.width == v['width'] * 16 and (im.height == fh or anim and im.height % fh == 0)
-    check('картина %s %d×%d%s' % (k, v['width'], v['height'], ' (%d кадрів)' % (im.height // fh) if anim else ''), ok, im.size)
+    ok = im.size == (v['width'] * 16, fh) and t + '.mcmeta' not in zn     # картини гра не анімує — лише один кадр
+    check('картина %s %d×%d (один кадр)' % (k, v['width'], v['height']), ok, im.size)
 
 sounds = json.loads(z.read('assets/hata/sounds.json'))
 for fn in sorted(os.listdir(os.path.join(dp, 'jukebox_song'))):
@@ -71,8 +70,11 @@ for fn in sorted(os.listdir(os.path.join(dp, 'recipe'))):
     mm = it['model']['model'].split(':')
     m = json.loads(z.read('assets/%s/models/%s.json' % (mm[0], mm[1])))
     tx = m['textures']['layer0'].split(':')
-    im = Image.open(io.BytesIO(z.read('assets/%s/textures/%s.png' % (tx[0], tx[1]))))
-    check('платівка %s: предмет → модель → текстура 16×16' % k, im.size == (16, 16) and im.mode == 'RGBA')
+    tp = 'assets/%s/textures/%s.png' % (tx[0], tx[1])
+    im = Image.open(io.BytesIO(z.read(tp)))
+    anim = tp + '.mcmeta' in zn
+    check('предмет %s: модель → текстура 16×16%s' % (k, ' (анімація)' if anim else ''),
+          im.mode == 'RGBA' and im.width == 16 and (im.height == 16 or anim and im.height % 16 == 0), im.size)
 van = json.loads(cz.read('data/minecraft/advancement/story/root.json'))['display'].get('background', '')
 check('тло досягнень задано так само, як у грі (%s)' % van, van.startswith('minecraft:gui/') or van.startswith('minecraft:block/'))
 ours = json.load(open(os.path.join(MC, 'datapack', 'hata_ny', 'data', 'hata', 'advancement', 'ny', 'root.json')))['display']['background']

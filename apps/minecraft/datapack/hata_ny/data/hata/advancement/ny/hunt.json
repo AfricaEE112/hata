@@ -1,0 +1,24 @@
+{
+ "display": {
+  "icon": {
+   "id": "minecraft:chest",
+   "components": {}
+  },
+  "title": {
+   "text": "Шукач скарбів"
+  },
+  "description": {
+   "text": "Знайди подарунок, який сховав Святий Миколай"
+  },
+  "frame": "task",
+  "show_toast": true,
+  "announce_to_chat": true,
+  "hidden": false
+ },
+ "criteria": {
+  "m": {
+   "trigger": "minecraft:impossible"
+  }
+ },
+ "parent": "hata:ny/gift"
+}
