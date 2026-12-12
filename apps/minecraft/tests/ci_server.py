@@ -260,12 +260,6 @@ check('назад на ліцензію: UUID повернуто', json.load(ope
 check('моди пароля прибрано', not mc.state().get('auth_mods'))
 
 # ── нова версія з перегенерацією: лишити ділянку, решту стерти, сервер генерує заново ──
-chk = mc.upgrade_check({'version': st['version'], 'x1': 3968, 'z1': 3968, 'x2': 4031, 'z2': 4031})
-print('перевірка оновлення:', chk)
-check('перевірка оновлення: моди під цю версію є', not chk['missing'] and chk['fabric'], str(chk['missing']))
-check('перевірка оновлення: світ не змінено', chk['trim']['drop'] > 0 and chk['trim']['keep'] == 16, str(chk['trim']))
-
-
 def has_chunk(cx, cz):
     f = os.path.join(mc.overworld(), 'region', 'r.%d.%d.mca' % (cx >> 5, cz >> 5))
     if not os.path.exists(f):
@@ -275,23 +269,40 @@ def has_chunk(cx, cz):
     return h[i * 4:i * 4 + 4] != b'\0\0\0\0'
 
 
-check('до стирання: чанк поза ділянкою є', has_chunk(260, 260))
+def gen_until(chunks, limit=300):
+    """Chunky довкола 4000,4000 і чекаємо, поки потрібні чанки справді ляжуть у файли."""
+    mc.pregen({'what': 'start', 'radius': 256, 'x': 4000, 'z': 4000, 'border': False, 'auto': True})
+    t0 = time.time()
+    while time.time() - t0 < limit:
+        time.sleep(5)
+        mc.rcon('save-all flush', timeout=60)
+        if all(has_chunk(*c) for c in chunks):
+            return True
+    print('chunky:', mc.rcon('chunky progress', timeout=20)[0][:300])
+    return False
+
+
+mc.props_write({'online-mode': 'true'})
+probe = [(260, 260), (252, 251), (248, 248), (251, 251), (240, 240)]
+p, text = boot(st['jar'])
+check('перед стиранням: світ довкола 4000,4000 згенеровано', gen_until(probe))
+try:
+    mc.rcon('stop', timeout=10)
+except Exception:
+    pass
+p.wait(120)
+chk = mc.upgrade_check({'version': st['version'], 'x1': 3968, 'z1': 3968, 'x2': 4031, 'z2': 4031})
+print('перевірка оновлення:', chk)
+check('перевірка оновлення: моди під цю версію є', not chk['missing'] and chk['fabric'], str(chk['missing']))
+check('перевірка оновлення: показує 16 чанків ділянки і нічого не стирає', chk['trim']['keep'] == 16 and chk['trim']['drop'] > 0
+      and has_chunk(260, 260), str(chk['trim']))
 res = mc.trim_world(3968, 3968, 4031, 4031)
 print('стерто:', res)
 check('стирання: лишилась лише ділянка 4×4 чанки', res['keep'] == 16 and has_chunk(248, 248) and has_chunk(251, 251)
-      and not has_chunk(252, 251) and not has_chunk(260, 260), str(res))
-mc.props_write({'online-mode': 'true'})
+      and not has_chunk(252, 251) and not has_chunk(260, 260) and not has_chunk(240, 240), str(res))
 p, text = boot(st['jar'])
-mc.pregen({'what': 'start', 'radius': 256, 'x': 4000, 'z': 4000, 'border': False, 'auto': True})
-for _ in range(90):
-    time.sleep(2)
-    pr = mc.parse_progress(mc.rcon('chunky progress', timeout=20)[0])
-    if pr is None or (pr.get('percent') or 0) >= 100:
-        break
-r('save-all flush')
-time.sleep(3)
-check('стерті чанки згенеровано заново', has_chunk(260, 260) and has_chunk(252, 251))
-check('ділянка лишилась', mc.trim_world(3968, 3968, 4031, 4031, apply=False)['keep'] >= 16)
+check('стерті чанки згенеровано заново', gen_until(probe))
+check('ділянка лишилась', mc.trim_world(3968, 3968, 4031, 4031, apply=False)['keep'] == 16)
 text = open(latest, errors='replace').read()
 bad = [l for l in text.splitlines() if re.search(r'(ERROR|FATAL)|[Cc]orrupt|Couldn.t load chunk|Failed to read chunk', l)
        and not re.search(r'Ambiguity between arguments', l)]
