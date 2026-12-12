@@ -143,9 +143,10 @@ function mcDraw() {
       ${s.enchantBuilt ? `<label class="mc-chk"><input type="checkbox" id="mcEnch" ${s.enchant ? 'checked' : ''}><span>Зачарування до X рівня
         <small>Гострота, захист, ефективність, удача та інші — до X. Стіл дає як звичайно, вище — книгами в ковадлі. Друзям нічого ставити. Перемикання перезапускає сервер (~30 с).</small></span></label>` : ''}
       <label class="mc-chk"><input type="checkbox" id="mcEv" ${s.events !== false ? 'checked' : ''}><span>Випадкові події
-        <small>Поки хтось грає, раз на 35–70 хв: Святий Миколай губить подарунок біля випадкового гравця, а зрідка (10:00–23:00) приходить Грінч — переможіть, і він віддасть украдене.</small></span></label>
+        <small>Поки хтось грає (10:00–23:00), раз на 35–70 хв: сани Святого Миколая пролітають у небі й скидають подарунок, Миколай ховає подарунки в скринях поблизу або губить подарунок біля гравця, а зрідка приходить Грінч — переможіть, і він віддасть украдене.</small></span></label>
       <div class="acts" style="margin-top:12px"><button class="btn" data-mcdo="snow">Сніг зараз</button><button class="btn" data-mcdo="fireworks">Феєрверк для всіх</button>
-        <button class="btn ghost" data-mcev="sky_gift">Подарунок з неба</button><button class="btn ghost" data-mcev="grinch">Покликати Грінча</button></div>
+        <button class="btn ghost" data-mcev="sky_gift">Подарунок з неба</button><button class="btn ghost" data-mcev="grinch">Покликати Грінча</button>
+        <button class="btn ghost" data-mcev="sleigh">Сани Миколая</button><button class="btn ghost" data-mcev="hunt">Сховати подарунки</button></div>
       <p class="note">Ще: у списку гравців (Tab) — хто кинув найбільше сніжок.</p>
       <form class="mc-row" id="mcSayF"><input class="mc-in" id="mcSay" placeholder="повідомлення всім у чат" aria-label="Повідомлення в чат" maxlength="200"><button class="btn">Написати</button></form>`, {c: 'red'}) +
     win('налаштування', `
@@ -354,7 +355,7 @@ function mcBind() {
     mcAct({op: 'op', nick: n, on: true}, r => r.msg || `${n} — адмін`).then(r => { if (r && r.ok !== false) $('#mcOpNick').value = ''; });
   };
   $('#mcEv').onchange = e => mcAct({op: 'events', on: e.target.checked}, e.target.checked ? 'Випадкові події увімкнено' : 'Випадкові події вимкнено');
-  $$('#mcBody [data-mcev]').forEach(b => b.onclick = () => mcAct({op: 'event', what: b.dataset.mcev}, b.dataset.mcev === 'grinch' ? 'Грінч прийшов!' : 'Подарунок полетів', b));
+  $$('#mcBody [data-mcev]').forEach(b => b.onclick = () => mcAct({op: 'event', what: b.dataset.mcev}, {grinch: 'Грінч прийшов!', sleigh: 'Сани в небі!', hunt: 'Подарунки сховано'}[b.dataset.mcev] || 'Подарунок полетів', b));
   $('#mcReinst').onclick = () => { if (confirm('Сервер зупиниться на 1–3 хв, завантажить свіжі моди й запуститься знову. Світ лишиться. Продовжити?')) mcAct({op: 'reinstall'}, 'Оновлюю моди — сторінка покаже, коли готово'); };
   $('#mcNy').onchange = e => mcAct({op: 'ny', on: e.target.checked}, e.target.checked ? 'Новорічне увімкнено' : 'Новорічне вимкнено');
   if ($('#mcEnch')) $('#mcEnch').onchange = e => {

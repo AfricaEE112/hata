@@ -607,3 +607,83 @@ FOODS = {
                {'type': 'minecraft:apply_effects', 'effects': [{'id': 'minecraft:regeneration', 'duration': 100, 'amplifier': 0}]}],
               ['minecraft:cocoa_beans', 'minecraft:milk_bucket', 'minecraft:sugar', 'minecraft:bowl']),
 }
+
+
+def sparkler():
+    """Бенгальський вогник: дротина й іскри, що мерехтять (3 кадри — вертикальна стрічка)."""
+    frames = []
+    for f in range(3):
+        r = random.Random(f * 13 + 5)
+        im = Image.new('RGBA', (16, 16), (0, 0, 0, 0))
+        for i in range(9):                                            # дротина по діагоналі
+            im.putpixel((2 + i, 13 - i), (120, 120, 130, 255) if i < 5 else (60, 60, 60, 255))
+        cx, cy = 11, 4
+        im.putpixel((cx, cy), (255, 255, 230, 255))
+        for _ in range(14):
+            a, d = r.random() * 2 * math.pi, r.uniform(1, 4.5)
+            x, y = round(cx + d * math.cos(a)), round(cy + d * math.sin(a))
+            if 0 <= x < 16 and 0 <= y < 16:
+                im.putpixel((x, y), (GOLD2 if d < 2.5 else GOLD if r.random() < 0.6 else (255, 150, 60)) + (255,))
+        frames.append(im)
+    strip = Image.new('RGBA', (16, 48), (0, 0, 0, 0))
+    for i, im in enumerate(frames):
+        strip.paste(im, (0, i * 16))
+    return strip
+
+
+def sleigh():
+    """Сани Святого Миколая з оленем — 32×32, летять праворуч."""
+    im = Image.new('RGBA', (32, 32), (0, 0, 0, 0))
+
+    def px(x, y, c):
+        if 0 <= x < 32 and 0 <= y < 32:
+            im.putpixel((int(x), int(y)), tuple(c) + (255,))
+    br, br2, wood = (130, 80, 40), (100, 60, 30), (90, 50, 20)
+    # олень (праворуч)
+    for x in range(21, 28):
+        for y in range(14, 18):
+            px(x, y, br)
+    for x, y in ((27, 13), (28, 12), (29, 12), (28, 11), (29, 11), (30, 12)):    # голова
+        px(x, y, br)
+    px(29, 11, (20, 20, 20))
+    for x, y in ((27, 10), (27, 9), (26, 8), (28, 9), (29, 8), (28, 7), (26, 9), (30, 9)):   # роги
+        px(x, y, (200, 170, 120))
+    for x in (21, 22, 26, 27):                                        # ноги в стрибку
+        for d in range(3):
+            px(x + (d if x > 24 else -d), 18 + d, br2)
+    px(20, 14, (240, 240, 240))
+    # упряж
+    for x in range(14, 21):
+        px(x, 17 + (x % 2), GOLD)
+    # сани
+    for x in range(3, 16):
+        px(x, 22, wood)
+        px(x + 1, 23, GOLD)
+    px(16, 22, GOLD)
+    px(17, 21, GOLD)
+    for x in range(4, 15):
+        for y in range(16, 22):
+            px(x, y, RED if y > 16 else (240, 80, 80))
+    for y in range(17, 22):
+        px(4, y, GOLD)
+    # Миколай: червоні шати, біла борода, золота митра
+    for x in range(10, 14):
+        for y in range(11, 16):
+            px(x, y, RED)
+    for x, y in ((11, 9), (12, 9), (11, 10), (12, 10)):
+        px(x, y, (240, 200, 170))
+    for x, y in ((10, 11), (11, 11), (12, 11), (13, 11), (11, 12), (12, 12)):
+        px(x, y, SNOW)
+    for x, y in ((11, 7), (12, 7), (11, 8), (12, 8), (11, 6)):
+        px(x, y, (230, 200, 60))
+    # мішок з подарунками
+    for x in range(5, 9):
+        for y in range(12, 16):
+            px(x, y, (150, 30, 36))
+    px(6, 11, GOLD)
+    px(7, 11, (40, 160, 80))
+    # іскри позаду
+    r = random.Random(3)
+    for _ in range(10):
+        px(r.randrange(0, 4), r.randrange(14, 24), GOLD2 if r.random() < 0.5 else SNOW)
+    return im

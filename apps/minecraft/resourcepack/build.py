@@ -54,6 +54,18 @@ def food_item(k):
         'minecraft:custom_data': {'hata': k}}}
 
 
+def sparkler_item():
+    """Бенгальський вогник: «запалюєш» (тримаєш 2 с) — тріщить, а ти світишся хвилину."""
+    return {'id': 'minecraft:stick', 'count': 1, 'components': {
+        'minecraft:item_name': {'text': 'Бенгальський вогник'}, 'minecraft:item_model': 'hata:sparkler',
+        'minecraft:max_stack_size': 16,
+        'minecraft:consumable': {'consume_seconds': 2.0, 'animation': 'toot_horn', 'sound': 'minecraft:entity.firework_rocket.twinkle',
+                                 'has_consume_particles': False, 'on_consume_effects': [
+                                     {'type': 'minecraft:apply_effects', 'effects': [{'id': 'minecraft:glowing', 'duration': 1200, 'amplifier': 0}]},
+                                     {'type': 'minecraft:play_sound', 'sound': 'minecraft:entity.firework_rocket.twinkle_far'}]},
+        'minecraft:custom_data': {'hata': 'sparkler'}}}
+
+
 def gift_box_item():
     return {'id': 'minecraft:bundle', 'count': 1, 'components': {
         'minecraft:item_name': {'text': 'Подарункова коробка'}, 'minecraft:item_model': 'hata:gift_box',
@@ -143,6 +155,11 @@ def advancements():
         {k: has(costume(k)) for k in COSTUME}, frame='goal')
     adv('grinch', 'root', grinch_hat(), 'Хто вкрав Різдво?', 'Перемож Грінча і забери його шапку',
         {'k': has(grinch_hat())}, frame='challenge')
+    adv('sparkler', 'root', sparkler_item(), 'Бенгальський вогник', 'Запали бенгальський вогник (скрафти: паличка + порох + світлопил)',
+        {'e': {'trigger': 'minecraft:consume_item', 'conditions': {'item': {'items': 'minecraft:stick',
+                                                                            'components': {'minecraft:custom_data': {'hata': 'sparkler'}}}}}})
+    adv('hunt', 'gift', {'id': 'minecraft:chest'}, 'Шукач скарбів', 'Знайди подарунок, який сховав Святий Миколай', manual)
+    adv('wish', 'root', {'id': 'minecraft:amethyst_shard'}, 'Що чекає цього року?', 'Отримай новорічне передбачення: /trigger pobazhannia', manual)
     adv('snowballs', 'root', {'id': 'minecraft:snowball'}, 'Сніжкова війна', 'Кинь 100 сніжок', manual)
     adv('new_year', 'root', {'id': 'minecraft:firework_rocket'}, 'З Новим роком!', 'Зустрінь Новий рік на сервері опівночі',
         manual, frame='challenge')
@@ -214,6 +231,12 @@ def main():
             'type': 'minecraft:crafting_shapeless', 'category': 'misc', 'group': 'hata_food',
             'ingredients': extra, 'result': food_item(k)})
     item_tex('gift_box', art.gift_box())
+    item_tex('sparkler', art.sparkler())
+    jw(os.path.join(tex, 'item', 'sparkler.png.mcmeta'), {'animation': {'frametime': 2}})
+    jw(os.path.join(DECOR, 'data', 'hata', 'recipe', 'sparkler.json'), {
+        'type': 'minecraft:crafting_shapeless', 'category': 'misc',
+        'ingredients': ['minecraft:stick', 'minecraft:gunpowder', 'minecraft:glowstone_dust'], 'result': dict(sparkler_item(), count=4)})
+    item_tex('sleigh', art.sleigh())                       # лише для саней у небі (item_display)
     jw(os.path.join(DECOR, 'data', 'hata', 'recipe', 'gift_box.json'), {
         'type': 'minecraft:crafting_shapeless', 'category': 'misc',
         'ingredients': ['minecraft:paper', 'minecraft:paper', 'minecraft:red_dye', 'minecraft:string'], 'result': gift_box_item()})
