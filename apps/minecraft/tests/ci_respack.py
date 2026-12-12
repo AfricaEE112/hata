@@ -71,8 +71,11 @@ for fn in sorted(os.listdir(os.path.join(dp, 'recipe'))):
     mm = it['model']['model'].split(':')
     m = json.loads(z.read('assets/%s/models/%s.json' % (mm[0], mm[1])))
     tx = m['textures']['layer0'].split(':')
-    im = Image.open(io.BytesIO(z.read('assets/%s/textures/%s.png' % (tx[0], tx[1]))))
-    check('платівка %s: предмет → модель → текстура 16×16' % k, im.size == (16, 16) and im.mode == 'RGBA')
+    tp = 'assets/%s/textures/%s.png' % (tx[0], tx[1])
+    im = Image.open(io.BytesIO(z.read(tp)))
+    anim = tp + '.mcmeta' in zn
+    check('предмет %s: модель → текстура 16×16%s' % (k, ' (анімація)' if anim else ''),
+          im.mode == 'RGBA' and im.width == 16 and (im.height == 16 or anim and im.height % 16 == 0), im.size)
 van = json.loads(cz.read('data/minecraft/advancement/story/root.json'))['display'].get('background', '')
 check('тло досягнень задано так само, як у грі (%s)' % van, van.startswith('minecraft:gui/') or van.startswith('minecraft:block/'))
 ours = json.load(open(os.path.join(MC, 'datapack', 'hata_ny', 'data', 'hata', 'advancement', 'ny', 'root.json')))['display']['background']
