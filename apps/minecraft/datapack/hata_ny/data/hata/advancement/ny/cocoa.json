@@ -23,7 +23,7 @@
    "conditions": {
     "item": {
      "items": "minecraft:mushroom_stew",
-     "predicates": {
+     "components": {
       "minecraft:custom_data": {
        "hata": "cocoa"
       }

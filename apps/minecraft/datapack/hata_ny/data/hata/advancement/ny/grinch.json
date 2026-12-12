@@ -8,7 +8,7 @@
    "text": "Хто вкрав Різдво?"
   },
   "description": {
-   "text": "Перемож Грінча"
+   "text": "Перемож Грінча і забери його шапку"
   },
   "frame": "challenge",
   "show_toast": true,
@@ -17,14 +17,15 @@
  },
  "criteria": {
   "k": {
-   "trigger": "minecraft:player_killed_entity",
+   "trigger": "minecraft:inventory_changed",
    "conditions": {
-    "entity": [
+    "items": [
      {
-      "condition": "minecraft:entity_properties",
-      "entity": "this",
-      "predicate": {
-       "nbt": "{Tags:[\"hata.grinch\"]}"
+      "items": "minecraft:leather_helmet",
+      "components": {
+       "minecraft:custom_data": {
+        "hata": "grinch_hat"
+       }
       }
      }
     ]

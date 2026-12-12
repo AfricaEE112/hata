@@ -23,7 +23,7 @@
    "conditions": {
     "item": {
      "items": "minecraft:apple",
-     "predicates": {
+     "components": {
       "minecraft:custom_data": {
        "hata": "mandarin"
       }
@@ -36,7 +36,7 @@
    "conditions": {
     "item": {
      "items": "minecraft:mushroom_stew",
-     "predicates": {
+     "components": {
       "minecraft:custom_data": {
        "hata": "kutia"
       }
@@ -49,7 +49,7 @@
    "conditions": {
     "item": {
      "items": "minecraft:mushroom_stew",
-     "predicates": {
+     "components": {
       "minecraft:custom_data": {
        "hata": "olivie"
       }
@@ -62,7 +62,7 @@
    "conditions": {
     "item": {
      "items": "minecraft:honey_bottle",
-     "predicates": {
+     "components": {
       "minecraft:custom_data": {
        "hata": "uzvar"
       }
@@ -75,7 +75,7 @@
    "conditions": {
     "item": {
      "items": "minecraft:mushroom_stew",
-     "predicates": {
+     "components": {
       "minecraft:custom_data": {
        "hata": "cocoa"
       }
