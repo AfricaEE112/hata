@@ -1,0 +1,10 @@
+{
+ "comparator_output": 2,
+ "description": {
+  "text": "Jingle Bells"
+ },
+ "length_in_seconds": 48.7,
+ "sound_event": {
+  "sound_id": "hata:music_disc.jingle_bells"
+ }
+}

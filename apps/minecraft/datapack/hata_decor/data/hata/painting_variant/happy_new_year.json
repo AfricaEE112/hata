@@ -1,0 +1,13 @@
+{
+ "asset_id": "hata:happy_new_year",
+ "width": 4,
+ "height": 2,
+ "title": {
+  "text": "З Новим роком!",
+  "color": "yellow"
+ },
+ "author": {
+  "text": "Хата",
+  "color": "gray"
+ }
+}

@@ -1,0 +1,10 @@
+{
+ "comparator_output": 4,
+ "description": {
+  "text": "We Wish You a Merry Christmas"
+ },
+ "length_in_seconds": 39.4,
+ "sound_event": {
+  "sound_id": "hata:music_disc.we_wish_you"
+ }
+}

@@ -1,0 +1,13 @@
+{
+ "asset_id": "hata:garland_small",
+ "width": 2,
+ "height": 1,
+ "title": {
+  "text": "Гірлянда",
+  "color": "yellow"
+ },
+ "author": {
+  "text": "Хата",
+  "color": "gray"
+ }
+}

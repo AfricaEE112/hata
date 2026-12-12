@@ -44,6 +44,10 @@ jobs:
           sudo journalctl -u hata-mc-ci --no-pager | grep -iE "seccomp|SIGSYS" && exit 1 || true
           sudo systemctl stop hata-mc-ci
           sudo systemctl show hata-mc-ci -p Result | grep -q success && echo "служба в пісочниці — OK"
+      - name: Ресурспак проти клієнта гри (картини, платівки)
+        env:
+          HATA_MC_VERSION: ${{ inputs.version }}
+        run: pip install -q pillow && python3 apps/minecraft/tests/ci_respack.py
       - name: API playit.gg (тунель для друзів)
         run: python3 apps/minecraft/tests/ci_playit.py
       - name: Журнал сервера

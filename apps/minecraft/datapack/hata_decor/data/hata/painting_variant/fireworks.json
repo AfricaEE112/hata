@@ -1,0 +1,13 @@
+{
+ "asset_id": "hata:fireworks",
+ "width": 2,
+ "height": 2,
+ "title": {
+  "text": "Новорічна ніч",
+  "color": "yellow"
+ },
+ "author": {
+  "text": "Хата",
+  "color": "gray"
+ }
+}

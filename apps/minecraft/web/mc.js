@@ -140,6 +140,8 @@ function mcDraw() {
       ${s.winterBuilt ? `<label class="mc-chk"><input type="checkbox" id="mcWin" ${s.winter ? 'checked' : ''}><span>Зимовий світ
         <small>Сніг замість дощу всюди на суходолі, сніговий покрив і лід — у нових ділянках. Перемикання перезапускає сервер (~30 с).</small>
         <small id="mcWinNote" style="color:var(--yel)"></small></span></label>` : ''}
+      ${s.enchantBuilt ? `<label class="mc-chk"><input type="checkbox" id="mcEnch" ${s.enchant ? 'checked' : ''}><span>Зачарування до X рівня
+        <small>Гострота, захист, ефективність, удача та інші — до X. Стіл дає як звичайно, вище — книгами в ковадлі. Друзям нічого ставити. Перемикання перезапускає сервер (~30 с).</small></span></label>` : ''}
       <label class="mc-chk"><input type="checkbox" id="mcEv" ${s.events !== false ? 'checked' : ''}><span>Випадкові події
         <small>Поки хтось грає, раз на 35–70 хв: Святий Миколай губить подарунок біля випадкового гравця, а зрідка (10:00–23:00) приходить Грінч — переможіть, і він віддасть украдене.</small></span></label>
       <div class="acts" style="margin-top:12px"><button class="btn" data-mcdo="snow">Сніг зараз</button><button class="btn" data-mcdo="fireworks">Феєрверк для всіх</button>
@@ -355,6 +357,10 @@ function mcBind() {
   $$('#mcBody [data-mcev]').forEach(b => b.onclick = () => mcAct({op: 'event', what: b.dataset.mcev}, b.dataset.mcev === 'grinch' ? 'Грінч прийшов!' : 'Подарунок полетів', b));
   $('#mcReinst').onclick = () => { if (confirm('Сервер зупиниться на 1–3 хв, завантажить свіжі моди й запуститься знову. Світ лишиться. Продовжити?')) mcAct({op: 'reinstall'}, 'Оновлюю моди — сторінка покаже, коли готово'); };
   $('#mcNy').onchange = e => mcAct({op: 'ny', on: e.target.checked}, e.target.checked ? 'Новорічне увімкнено' : 'Новорічне вимкнено');
+  if ($('#mcEnch')) $('#mcEnch').onchange = e => {
+    if (!confirm('Сервер перезапуститься (~30 с). Продовжити?')) { e.target.checked = !e.target.checked; return; }
+    mcAct({op: 'enchant', on: e.target.checked}, e.target.checked ? 'Зачарування до X увімкнено' : 'Зачарування — як у звичайній грі');
+  };
   if ($('#mcWin')) $('#mcWin').onchange = e => {
     if (!confirm('Сервер перезапуститься (~30 с). Продовжити?')) { e.target.checked = !e.target.checked; return; }
     mcAct({op: 'winter', on: e.target.checked}, e.target.checked ? 'Зимовий світ увімкнено' : 'Зимовий світ вимкнено');

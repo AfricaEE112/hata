@@ -1,0 +1,13 @@
+{
+ "asset_id": "hata:shchedryk",
+ "width": 2,
+ "height": 1,
+ "title": {
+  "text": "Щедрик",
+  "color": "yellow"
+ },
+ "author": {
+  "text": "Хата",
+  "color": "gray"
+ }
+}
