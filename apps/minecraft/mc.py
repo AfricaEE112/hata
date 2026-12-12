@@ -1218,6 +1218,17 @@ def upgrade_check(a):
     return out
 
 
+def broken_packs():
+    """Які наші набори даних зламали старт (журнал: «Failed to parse … from pack file/hata_…»)."""
+    try:
+        txt = open(os.path.join(SRV, 'logs', 'latest.log'), errors='replace').read()
+    except OSError:
+        return []
+    if 'Failed to load registries' not in txt and 'Registry loading errors' not in txt and 'Failed to load datapacks' not in txt:
+        return []
+    return sorted({m for m in re.findall(r'pack file/(hata_\w+)', txt) if os.path.isdir(os.path.join(PACKS, m))})
+
+
 def wait_ready(limit=900):
     """Чекає, поки сервер відповість по RCON (перший старт нової версії оновлює світ — це довше)."""
     t0 = time.time()
@@ -1267,7 +1278,23 @@ def upgrade_job(a):
             step('Запускаю сервер %s (перший старт довший — оновлюється світ)…' % version)
             run(['systemctl', 'start', UNIT], 180, check=True)
             if not wait_ready():
-                _fail('Сервер не піднявся за 15 хв — глянь консоль. Копія до оновлення: %s' % bk)
+                bad = broken_packs()
+                if not bad:
+                    _fail('Сервер не піднявся за 15 хв — глянь консоль. Копія до оновлення: %s' % bk)
+                # 26.4+: помилка в будь-якому наборі даних не дає серверу стартувати — вимикаємо наш несумісний набір
+                step('Набори %s несумісні з %s — вимикаю й запускаю без них…' % (', '.join(bad), version))
+                run(['systemctl', 'stop', UNIT], 180)
+                os.makedirs(OFF, exist_ok=True)
+                for n in bad:
+                    shutil.rmtree(os.path.join(OFF, n), ignore_errors=True)
+                    shutil.move(os.path.join(PACKS, n), os.path.join(OFF, n))
+                chown()
+                run(['systemctl', 'start', UNIT], 180, check=True)
+                if not wait_ready():
+                    _fail('Сервер не піднявся навіть без наборів %s. Копія до оновлення: %s' % (', '.join(bad), bk))
+                st = state()
+                st['upgrade']['disabled'] = bad
+                save(st)
             step('Запускаю генерацію наперед…')
             pregen({'what': 'start', 'radius': radius, 'x': chk['regen']['x'], 'z': chk['regen']['z'], 'border': False, 'auto': True})
         JOB.update(state='done', step='Готово: %s, лишилось %d чанків, %d згенеруються заново' % (version, res['keep'], res['drop']))

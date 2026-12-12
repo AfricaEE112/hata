@@ -293,7 +293,7 @@ function mcUpgHtml(w, r) {
       лишить ділянку з вашою базою (на всю висоту) і зітре решту — сервер згенерує її заново вже на новій версії, Chunky — наперед.</p>
     ${upErr ? `<p class="err">Оновлення не вдалось: ${esc(job.error)}</p>` : ''}
     ${last ? `<p class="note">Останнє оновлення: ${esc(last.from || '?')} → ${esc(last.to)}, лишено X ${last.keep[0]}…${last.keep[2]}, Z ${last.keep[1]}…${last.keep[3]}
-      (${mcN(last.kept)} чанків), заново — ${mcN(last.dropped)} чанків. Копія до оновлення: ${esc((last.backup || '').replace(/^world-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/, '$3.$2.$1 $4:$5'))}.</p>` : ''}
+      (${mcN(last.kept)} чанків), заново — ${mcN(last.dropped)} чанків. Копія до оновлення: ${esc((last.backup || '').replace(/^world-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/, '$3.$2.$1 $4:$5'))}.${last.disabled && last.disabled.length ? `<br><span style="color:var(--yel)">Несумісні з ${esc(last.to)} набори вимкнено: ${esc(last.disabled.join(', '))} — сервер працює без них, онови Хату й натисни «Оновити моди сервера».</span>` : ''}</p>` : ''}
     <div class="mc-form">
       <label class="fld"><span>версія</span><select id="mcUpVer">${(MC.vers && MC.vers.versions || []).map(x => `<option ${x === (u.ver || MC.vers.newest || MC.vers.latest) ? 'selected' : ''}>${esc(x)}</option>`).join('') || '<option value="">остання</option>'}</select></label>
     </div>
