@@ -1,5 +1,7 @@
 name: exp
-on: workflow_dispatch
+on:
+  push:
+    branches: [exp-icecaves]
 jobs:
   x:
     runs-on: ubuntu-latest
