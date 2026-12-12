@@ -1080,10 +1080,10 @@ def upgrade_check(a):
     """Що буде: версія, чого з модів ще нема під неї, скільки світу лишиться. Нічого не змінює."""
     st = state()
     rel = releases(40)
-    version = a.get('version') or rel['latest']
+    version = a.get('version') or rel['newest']
     if version not in rel['_urls']:
         _fail('Невідома версія Minecraft: %s' % version)
-    out = {'from': st.get('version'), 'to': version, 'latest': rel['latest'], 'missing': [], 'fabric': True}
+    out = {'from': st.get('version'), 'to': version, 'latest': rel['newest'], 'missing': [], 'fabric': True}
     if st.get('fabric'):
         try:
             out['fabric'] = bool(get_json('%s/loader/%s' % (FABRIC, version)))
@@ -1092,6 +1092,13 @@ def upgrade_check(a):
         titles = dict(MODS, **{AUTH: 'EasyAuth (пароль без ліцензії)'})
         _, missing = resolve_mods(needed_mods(), version)
         out['missing'] = [titles.get(x, x) for x in missing]
+    pk = pack()
+    out['pack'] = pk.get('minecraft')               # збірка друзів має бути на тій самій версії, інакше не зайдуть
+    try:
+        _, cm = resolve_mods(pk.get('mods') or [], version)
+        out['clientMissing'] = cm
+    except Exception:
+        out['clientMissing'] = None
     if a.get('x1') is not None and overworld():
         out['keep'] = list(keep_rect(a))
         out['trim'] = trim_world(*out['keep'], apply=False)

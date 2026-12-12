@@ -168,7 +168,7 @@ def demo_mc(req):
         m['upg_ok'] = True                        # демо: перша перевірка 26.4 — мода ще нема, друга — усе є
         return {'ok': True, 'from': m.get('version'), 'to': req.get('version') or '26.4', 'latest': '26.4', 'missing': miss,
                 'fabric': True, 'keep': [req.get('x1'), req.get('z1'), req.get('x2'), req.get('z2')], 'trim': tr,
-                'regen': {'radius': 2500, 'x': 0, 'z': 0}}
+                'regen': {'radius': 2500, 'x': 0, 'z': 0}, 'pack': '26.3', 'clientMissing': ['xaeros-minimap'] if miss else []}
     if op == 'upgrade':
         if req.get('confirm') != 'ОНОВИТИ':
             return {'ok': False, 'error': 'Підтверди словом ОНОВИТИ'}

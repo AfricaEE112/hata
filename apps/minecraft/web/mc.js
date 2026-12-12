@@ -293,7 +293,7 @@ function mcUpgHtml(w, r) {
     ${last ? `<p class="note">Останнє оновлення: ${esc(last.from || '?')} → ${esc(last.to)}, лишено X ${last.keep[0]}…${last.keep[2]}, Z ${last.keep[1]}…${last.keep[3]}
       (${mcN(last.kept)} чанків), заново — ${mcN(last.dropped)} чанків. Копія до оновлення: ${esc((last.backup || '').replace(/^world-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/, '$3.$2.$1 $4:$5'))}.</p>` : ''}
     <div class="mc-form">
-      <label class="fld"><span>версія</span><select id="mcUpVer">${(MC.vers && MC.vers.versions || []).map(x => `<option ${x === (u.ver || MC.vers.latest) ? 'selected' : ''}>${esc(x)}</option>`).join('') || '<option value="">остання</option>'}</select></label>
+      <label class="fld"><span>версія</span><select id="mcUpVer">${(MC.vers && MC.vers.versions || []).map(x => `<option ${x === (u.ver || MC.vers.newest || MC.vers.latest) ? 'selected' : ''}>${esc(x)}</option>`).join('') || '<option value="">остання</option>'}</select></label>
     </div>
     <p class="note" style="margin:10px 0 6px">Ділянка, що лишається (координати з F3):</p>
     <div style="display:grid;grid-template-columns:auto 1fr 1fr;gap:6px 8px;align-items:center">
@@ -304,7 +304,9 @@ function mcUpgHtml(w, r) {
     <div class="seg" id="mcUpSize" role="radiogroup" aria-label="Розмір генерації">${MC_SIZES.map(([v, l]) => `<button type="button" data-r="${v}" class="${v === u.radius ? 'on' : ''}" aria-pressed="${v === u.radius}">${l}</button>`).join('')}</div>
     ${c ? `<p class="note">${esc(c.from || '?')} → <b>${esc(c.to)}</b> · ${c.missing.length ? `<span style="color:var(--red)">ще нема під ${esc(c.to)}: ${esc(c.missing.join(', '))} — зачекай кілька днів</span>`
       : c.fabric ? '<span style="color:var(--grn)">усі моди вже є</span>' : '<span style="color:var(--red)">ще нема Fabric під цю версію</span>'}
-      ${c.trim ? ` · лишиться ${mcN(c.trim.keep)} чанків, заново ${mcN(c.trim.drop)}` : ''}</p>` : ''}
+      ${c.trim ? ` · лишиться ${mcN(c.trim.keep)} чанків, заново ${mcN(c.trim.drop)}` : ''}</p>
+      ${c.pack && c.pack !== c.to ? `<p class="note" style="color:var(--yel)">Збірка друзів (pack.json) ще на ${esc(c.pack)} — після оновлення вони не зайдуть, поки її не переведуть на ${esc(c.to)}${
+        c.clientMissing && c.clientMissing.length ? ` (а під ${esc(c.to)} ще нема: ${esc(c.clientMissing.join(', '))})` : c.clientMissing ? ' (клієнтські моди під неї вже є)' : ''}.</p>` : ''}` : ''}
     <div class="acts"><button class="btn ghost" id="mcUpChk">Перевірити</button><button class="btn primary" id="mcUpGo" ${ok ? '' : 'disabled'}>Оновити й перегенерувати</button></div>
   </details>`;
 }
